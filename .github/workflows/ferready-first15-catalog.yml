@@ -14,7 +14,8 @@ name: "Ferready Medusa catalog"
         type: string
         required: false
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   catalog:
@@ -26,6 +27,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Check out the dispatched release for plan validation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Preview or apply the catalog on mew
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -46,23 +53,28 @@ jobs:
           : "${VPS_SSH_KEY:?Missing VPS_SSH_KEY}" "${VPS_KNOWN_HOSTS:?Missing VPS_KNOWN_HOSTS}"
           umask 077
           ssh_dir="$(mktemp -d)"
-          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts" "$ssh_dir/result"; rmdir -- "$ssh_dir"' EXIT
           printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
           unset VPS_SSH_KEY VPS_KNOWN_HOSTS
 
-          # The only remote arguments are strictly validated above. Read the
-          # maintenance script from the pinned deployed Git object.
+          printf 'Requesting catalog %s on mew for release %s.\n' "$CATALOG_MODE" "$GITHUB_SHA"
+          # Validate the output on the runner even if SSH returns success.
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
             -o UserKnownHostsFile="$ssh_dir/known_hosts" \
             -i "$ssh_dir/key" -- "$VPS_USER@$VPS_HOST" \
-            "bash -s -- '$GITHUB_SHA' '$CATALOG_MODE' '$REVIEWED_PLAN'" <<'REMOTE'
+            "bash -s -- '$GITHUB_SHA' '$CATALOG_MODE' '$REVIEWED_PLAN'" > "$ssh_dir/result" <<'REMOTE'
           set -euo pipefail
+          printf '%s\n' 'Catalog: reached the remote shell.' >&2
           cd /opt/ferready/repo
           [[ "$(git rev-parse HEAD)" == "$1" ]] || {
             printf '%s\n' 'Requested release is not deployed on mew.' >&2
             exit 1
           }
-          git show "$1:infra/production/ferready-first15.sh" | bash -s -- "$@"
+          maintenance="$(git show "$1:infra/production/ferready-first15.sh")"
+          # Commands such as docker compose exec can read stdin despite -T.
+          # Pass the script as code and leave no script bytes on its stdin.
+          bash -c "$maintenance" -- "$@" </dev/null
           REMOTE
+          node infra/production/ferready-first15-output.mjs "$CATALOG_MODE" "$GITHUB_SHA" < "$ssh_dir/result"

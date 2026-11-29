@@ -42,7 +42,9 @@ export default async function syncFerreadyFirst15({ container }: ExecArgs) {
   }
 
   const { validateCatalog } = await import("@hive-web/catalog-schema");
-  const json = await readFile(resolve(process.cwd(), "../../data/project/first15-truper.json"), "utf8");
+  const cwd = process.cwd();
+  const root = resolve(cwd, cwd.endsWith("/.medusa/server") ? "../../../.." : "../..");
+  const json = await readFile(resolve(root, "data/project/first15-truper.json"), "utf8");
   const { ok, catalog } = validateCatalog(JSON.parse(json));
   if (!ok) {
     throw new Error("The approved first15 catalog failed schema validation.");
@@ -178,7 +180,9 @@ export default async function syncFerreadyFirst15({ container }: ExecArgs) {
     }
   });
 
-  if (mode !== "check") {
+  if (mode === "check") {
+    console.log(`Catalog review verified: ${hash}`);
+  } else {
     console.log(`Catalog: ${mode} | ${PRICE_COP} COP | release ${release}`);
     for (const { source, action, current } of plan) {
       console.log(`${source.reference} ${source.handle}: ${action}; draft; ${current?.base?.amount ?? "none"} → ${PRICE_COP} COP`);
