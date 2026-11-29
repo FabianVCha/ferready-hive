@@ -130,10 +130,70 @@ demás.
 
 ## Actualizar la tienda
 
+Cada push a `main`, incluida la integración de un pull request, ejecuta el workflow
+[Deploy to VPS](../.github/workflows/deploy-vps.yml). También se puede iniciar manualmente desde
+la pestaña **Actions**. En ambos casos se despliega la versión más reciente de `main`.
+
+El workflow reconstruye los servicios y exige HTTP `200` en ambos endpoints locales del VPS.
+Después comprueba `https://ferready.odelza.com` desde el runner: si la comprobación pública falla
+tras los reintentos, se registra una advertencia sin invalidar el despliegue.
+
+Usa el procedimiento manual solo para volver a una versión anterior o cuando Actions no esté
+disponible. Antes de ejecutarlo, comprueba que no haya un despliegue automático en curso. En el
+VPS, deja `ref=main` para actualizar o sustituye `main` por la etiqueta o el SHA de una revisión
+anterior accesible desde `origin` para volver a esa versión:
+
 ```bash
-cd /opt/ferready/repo
-git pull
-docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml up -d --build
+(
+  set -e
+  cd /opt/ferready/repo
+  ref=main
+  git fetch --depth=1 origin "$ref"
+  if ! git cat-file -e FETCH_HEAD:infra/production/docker-compose.yml ||
+     git cat-file -e FETCH_HEAD:infra/production/.env 2>/dev/null; then
+    printf '%s\n' 'La revisión debe incluir el archivo de Compose y no debe versionar infra/production/.env.' >&2
+    exit 1
+  fi
+  git reset --hard FETCH_HEAD
+  if [ ! -f infra/production/.env ]; then
+    printf '%s\n' 'Falta infra/production/.env en el VPS.' >&2
+    exit 1
+  fi
+  docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml up -d --build
+)
+```
+
+Conserva `infra/production/.env`: es un archivo local del VPS, no versionado. No ejecutes
+`git clean`. Después del procedimiento manual, ejecuta las comprobaciones de [Verificación](#verificación).
+
+## Secretos del repositorio
+
+| Secreto | Para qué sirve | Cuándo y cómo actualizarlo |
+|---|---|---|
+| `VPS_HOST` | Dirección del servidor al que se conecta el runner. | Si cambia el servidor o su dirección, actualiza el secreto y verifica `VPS_KNOWN_HOSTS` para el destino nuevo. |
+| `VPS_USER` | Cuenta que usa el runner para iniciar sesión por SSH. | Si cambia la cuenta, autoriza primero la clave pública en la cuenta nueva y luego actualiza el secreto. |
+| `VPS_SSH_KEY` | Clave privada SSH del despliegue. | Genera un par nuevo y sigue el procedimiento de rotación de abajo. |
+| `VPS_KNOWN_HOSTS` | Entrada `known_hosts` que permite al runner verificar la identidad del servidor. | Si cambia la clave del servidor, verifica la nueva huella por un canal de confianza y sustituye la entrada del secreto. |
+
+Para rotar `VPS_SSH_KEY`:
+
+1. Genera un par exclusivo para el despliegue, sin frase de paso para que el runner pueda usarlo
+   sin interacción: `ssh-keygen -t ed25519 -N '' -f "$HOME/.ssh/ferready-deploy-nueva"`.
+2. Agrega el contenido de `ferready-deploy-nueva.pub` a `/root/.ssh/authorized_keys` en el VPS.
+   Conserva temporalmente la clave pública anterior.
+3. Desde una copia local del repositorio, actualiza el secreto:
+   `gh secret set VPS_SSH_KEY < "$HOME/.ssh/ferready-deploy-nueva"`.
+4. Tras verificar que Actions se conecta con la clave nueva, retira la pública anterior de
+   `/root/.ssh/authorized_keys` y elimina la clave privada anterior de donde la guardabas.
+
+## Qué NO despliega el CI
+
+El CI no despliega las fotos de producto. No se versionan y Docker Compose monta la media desde
+`/opt/ferready/media`, fuera del repositorio. Para copiar o actualizar las fotos, ejecuta desde tu
+equipo:
+
+```bash
+rsync -a ~/ferready-media-backup/products/ root@31.220.96.107:/opt/ferready/media/
 ```
 
 ## Operación
