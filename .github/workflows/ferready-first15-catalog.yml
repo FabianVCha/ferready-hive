@@ -1,0 +1,68 @@
+name: "Ferready Medusa catalog"
+
+"on":
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preview the 14 draft changes, or apply a reviewed preview"
+        type: choice
+        options: [preview, apply]
+        default: preview
+        required: true
+      reviewed_plan:
+        description: "For apply only: SHA-256 shown in the reviewed preview"
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/main' && github.repository == 'FabianVCha/ferready-hive'
+    concurrency:
+      group: deploy-vps
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Preview or apply the catalog on mew
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          CATALOG_MODE: ${{ inputs.mode }}
+          REVIEWED_PLAN: ${{ inputs.reviewed_plan }}
+        shell: bash
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ ]]
+          case "$CATALOG_MODE" in
+            preview) [[ -z "$REVIEWED_PLAN" ]] ;;
+            apply) [[ "$REVIEWED_PLAN" =~ ^[a-f0-9]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+          : "${VPS_HOST:?Missing VPS_HOST}" "${VPS_USER:?Missing VPS_USER}"
+          : "${VPS_SSH_KEY:?Missing VPS_SSH_KEY}" "${VPS_KNOWN_HOSTS:?Missing VPS_KNOWN_HOSTS}"
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset VPS_SSH_KEY VPS_KNOWN_HOSTS
+
+          # The only remote arguments are strictly validated above. Read the
+          # maintenance script from the pinned deployed Git object.
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -i "$ssh_dir/key" -- "$VPS_USER@$VPS_HOST" \
+            "bash -s -- '$GITHUB_SHA' '$CATALOG_MODE' '$REVIEWED_PLAN'" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/ferready/repo
+          [[ "$(git rev-parse HEAD)" == "$1" ]] || {
+            printf '%s\n' 'Requested release is not deployed on mew.' >&2
+            exit 1
+          }
+          git show "$1:infra/production/ferready-first15.sh" | bash -s -- "$@"
+          REMOTE

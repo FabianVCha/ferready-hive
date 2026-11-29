@@ -10,7 +10,6 @@ import { objectives } from "@/data/ferready-objectives";
 export type DisplayProduct = Omit<DemoProduct, "price"> & {
   price: number | null;
   reference?: string;
-  selectionAvailable?: boolean;
   model?: string;
   cardTitle?: string;
   searchAliases?: string[];

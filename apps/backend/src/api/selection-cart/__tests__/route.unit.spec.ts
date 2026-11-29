@@ -1,6 +1,13 @@
+import { createHash } from "node:crypto";
 import { GET, POST } from "../route";
+import { eligibleFirst15 } from "../first15-eligibility";
+
+jest.mock("../first15-eligibility");
 
 const token = "a".repeat(64);
+const slug = "104412-a12-rot-1";
+const eligibility = jest.mocked(eligibleFirst15);
+beforeEach(() => eligibility.mockResolvedValue(new Map([[slug, "prod_1"]])));
 function harness(body: unknown = {}, session = token) {
   const lines: Record<string, any> = {};
   const service = {
@@ -49,7 +56,7 @@ test("only approved imported pending-price products can be selected", async () =
 });
 
 test("retries do not duplicate; quantities persist without prices, tokens or checkout", async () => {
-  const { req, res, service, lines } = harness({ slug: "approved-tool", quantity: 2 });
+  const { req, res, service, lines } = harness({ slug, quantity: 2 });
   await POST(req as never, res as never);
   await POST(req as never, res as never);
   expect(service.createSelectionLines).toHaveBeenCalledTimes(1);
@@ -57,17 +64,46 @@ test("retries do not duplicate; quantities persist without prices, tokens or che
   expect(Object.keys(lines)).toHaveLength(1);
   expect(JSON.stringify(lines)).not.toContain(token);
   expect(res.json).toHaveBeenLastCalledWith({
-    pricing_status: "pending", checkout_allowed: false, items: [{ slug: "approved-tool", quantity: 2 }],
+    pricing_status: "pending", checkout_allowed: false, eligible_slugs: [slug], items: [{ slug, quantity: 2 }],
   });
-  req.body = { slug: "approved-tool", quantity: 0 };
+  req.body = { slug, quantity: 0 };
   await POST(req as never, res as never);
-  expect(res.json).toHaveBeenLastCalledWith({ pricing_status: "pending", checkout_allowed: false, items: [] });
+  expect(res.json).toHaveBeenLastCalledWith({ pricing_status: "pending", checkout_allowed: false, eligible_slugs: [slug], items: [] });
 });
 
 test("session isolation applies to every read", async () => {
-  const { req, res } = harness({ slug: "approved-tool", quantity: 1 });
+  const { req, res } = harness({ slug, quantity: 1 });
   await POST(req as never, res as never);
   req.headers["x-selection-token"] = "b".repeat(64);
   await GET(req as never, res as never);
-  expect(res.json).toHaveBeenLastCalledWith({ pricing_status: "pending", checkout_allowed: false, items: [] });
+  expect(res.json).toHaveBeenLastCalledWith({ pricing_status: "pending", checkout_allowed: false, eligible_slugs: [slug], items: [] });
+});
+
+test("does not add an unverified active reference, and does not hide saved lines on a failed eligibility read", async () => {
+  const { req, res, service } = harness({ slug, quantity: 1 });
+  eligibility.mockResolvedValueOnce(new Map());
+  await POST(req as never, res as never);
+  expect(service.createSelectionLines).not.toHaveBeenCalled();
+
+  await POST(req as never, res as never);
+  eligibility.mockRejectedValue(new Error("pricing unavailable"));
+  await GET(req as never, res as never);
+  expect(res.json).toHaveBeenLastCalledWith({
+    pricing_status: "pending", checkout_allowed: false, eligible_slugs: [], items: [{ slug, quantity: 1 }],
+  });
+  req.body = { slug, quantity: 0 };
+  await POST(req as never, res as never);
+  expect(res.json).toHaveBeenLastCalledWith({ pricing_status: "pending", checkout_allowed: false, eligible_slugs: [], items: [] });
+});
+
+test("only the owning session can remove an old line even if the product no longer exists", async () => {
+  const { req, res, lines } = harness({ slug: "historical-tool", quantity: 0 });
+  const hash = createHash("sha256").update(token).digest("hex");
+  lines.old = { id: "old", session_hash: hash, product_id: "removed", slug: "historical-tool", quantity: 2 };
+  req.headers["x-selection-token"] = "b".repeat(64);
+  await POST(req as never, res as never);
+  expect(lines.old.quantity).toBe(2);
+  req.headers["x-selection-token"] = token;
+  await POST(req as never, res as never);
+  expect(lines.old.quantity).toBe(0);
 });

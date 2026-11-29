@@ -474,7 +474,7 @@ export function CatalogView({ category = "" }: { category?: string }) {
 }
 
 export function ProductView({ product }: { product: DisplayProduct }) {
-  const { add, ready } = useCart();
+  const { add, ready, eligibleSlugs } = useCart();
   const { products, informational } = useVisualCatalog();
   const [quantity, setQuantity] = useState(1);
   const [zone, setZone] = useState("Bogotá");
@@ -508,7 +508,7 @@ export function ProductView({ product }: { product: DisplayProduct }) {
             <p>Código {product.reference} · Modelo {product.model}</p>
             <p className="detail-price">Precio por confirmar</p>
             <p>Precio y disponibilidad por confirmar. Sin compra en línea.</p>
-            {product.selectionAvailable === false
+            {!eligibleSlugs.includes(product.slug)
               ? <p>Ficha informativa. Selección para cotización pendiente de habilitar.</p>
               : <PendingPriceAdd slug={product.slug} />}
           </div> : <>

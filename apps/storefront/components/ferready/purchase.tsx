@@ -48,7 +48,17 @@ export function CartView({ selection = false }: { selection?: boolean }) {
           <div className="cart-items">
             {cart.map((item) => {
               const product = displayedProducts.find((p) => p.slug === item.slug);
-              if (!product) return null;
+              if (!product) return selection ? (
+                <article className="cart-item" key={item.slug}>
+                  <div>
+                    <h2>{item.slug}</h2>
+                    <p>Esta referencia ya no está en el catálogo actual.</p>
+                    <button className="remove-item" disabled={busy} onClick={() => setQuantity(item.slug, 0)}>
+                      Eliminar
+                    </button>
+                  </div>
+                </article>
+              ) : null;
               return (
                 <article className="cart-item" key={item.slug}>
                   <Link href={`/p/${item.slug}`}>

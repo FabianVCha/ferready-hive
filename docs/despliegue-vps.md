@@ -214,6 +214,47 @@ ssh -N -L 18410:127.0.0.1:18410 root@31.220.96.107
 $DC exec -T db pg_dump -U ferready ferready | gzip > ferready-$(date +%F).sql.gz
 ```
 
+### Cargar las 14 referencias Truper en Medusa
+
+Usa **Actions → Ferready Medusa catalog → Run workflow** en `main`, después de
+que **Deploy to VPS** confirme el despliegue de esa revisión.
+
+1. Ejecuta `preview` con `reviewed_plan` vacío. El log muestra qué referencias
+   crearía, actualizaría o dejaría igual, con el precio actual y el previsto de
+   **$350.000 COP**. Esta ejecución es de solo lectura y no crea un respaldo.
+2. Revisa el plan y obtén la confirmación del responsable. Evita editar esos
+   productos en el admin durante la operación. Ejecuta `apply` y pega el hash
+   `Reviewed plan SHA-256` del plan aprobado en `reviewed_plan`.
+3. Comprueba que el log incluya `Verified 14 draft prices in Medusa.`.
+   `apply` valida el plan antes y después de crear un respaldo privado en
+   `/opt/ferready/catalog-backups/`, y vuelve a consultar Medusa tras escribir.
+
+El workflow usa la selección exacta de `data/project/first15-truper.json`.
+Crea las referencias faltantes en borrador y cambia solo el precio base COP
+de las existentes. Conserva sus vínculos y otros precios; se detiene si
+encuentra colisiones, un producto fuera de borrador o precios COP con listas,
+reglas o escalas. Si cambia la revisión, la imagen del backend o el estado
+relevante de Medusa, genera un nuevo `preview`. Si falla la escritura o la
+comprobación final, revisa Medusa y el nuevo plan antes de reintentar: el
+respaldo no se restaura automáticamente.
+
+Tras verificar los 14 borradores, `apply` habilita la selección para cotización.
+Medusa comprueba el lote completo al cargar el carrito o agregar una referencia.
+Si el lote deja de cumplir o Medusa no está disponible, las fichas siguen siendo
+informativas. Las líneas guardadas se conservan y pueden eliminarse cuando el
+carrito está disponible.
+
+Esta operación no publica productos, habilita la compra ni expone el precio
+provisional en la tienda. Tampoco copia las imágenes al VPS. La manguera sin SKU
+y las demás referencias del catálogo histórico quedan fuera.
+
+Para probar la integración, ejecuta `apps/storefront/tests/browser-first15-selection.probe.cjs`
+con Playwright (`PLAYWRIGHT_MODULE` si se instaló fuera del repositorio).
+Usa `CATALOG_TEST_ORIGIN` para apuntar a la tienda local conectada a un Medusa y
+PostgreSQL aislados. Los modos `before`, `after` y `degraded` se ejecutan,
+respectivamente, antes de aplicar el plan local, después de verificarlo y con
+Medusa detenido.
+
 ## Verificación
 
 ```bash
