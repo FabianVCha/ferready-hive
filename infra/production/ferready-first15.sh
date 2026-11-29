@@ -57,13 +57,14 @@ database_size="$("${compose[@]}" exec -T db psql -X -v ON_ERROR_STOP=1 -U ferrea
 run_catalog() {
   local catalog_mode="$1" pg_options='-c default_transaction_read_only=on'
   if [[ "$catalog_mode" == apply ]]; then pg_options=''; fi
-  "${compose[@]}" exec -T -w /app/apps/backend \
+  printf 'Catalog: starting Medusa %s.\n' "$catalog_mode" >&2
+  "${compose[@]}" exec -T -w /app/apps/backend/.medusa/server \
     -e "PGOPTIONS=$pg_options" \
     -e "FERREADY_CATALOG_MODE=$catalog_mode" \
     -e "FERREADY_CATALOG_RELEASE=$release" \
     -e "FERREADY_CATALOG_IMAGE=$image" \
     -e "FERREADY_CATALOG_REVIEWED=$reviewed" \
-    backend ./node_modules/.bin/medusa exec ./src/scripts/ferready-first15.ts
+    backend ../../node_modules/.bin/medusa exec ./src/scripts/ferready-first15.js </dev/null
 }
 
 if [[ "$mode" == preview ]]; then
@@ -73,7 +74,9 @@ fi
 
 # Reject stale confirmation before doing I/O. The apply validates it again
 # after the backup, before any catalog write.
-run_catalog check
+checked="$(run_catalog check)"
+grep -Fxq "Catalog review verified: $reviewed" <<< "$checked" ||
+  fail 'Medusa did not confirm the reviewed plan; no backup or apply attempted'
 umask 077
 backup_dir=/opt/ferready/catalog-backups
 [[ ! -L "$backup_dir" ]] || fail 'backup directory must not be a symlink'

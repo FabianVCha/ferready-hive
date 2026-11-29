@@ -19,6 +19,8 @@
       "apps/backend/src/scripts/ferready-first15-plan.ts",
       "apps/backend/src/scripts/__tests__/ferready-first15.unit.spec.ts",
       "infra/production/ferready-first15.sh",
+      "infra/production/ferready-first15-output.mjs",
+      "infra/production/ferready-first15-output.test.mjs",
       ".github/workflows/ferready-first15-catalog.yml",
       ".env",
       ".env.*"

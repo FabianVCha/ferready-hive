@@ -222,6 +222,9 @@ que **Deploy to VPS** confirme el despliegue de esa revisión.
 1. Ejecuta `preview` con `reviewed_plan` vacío. El log muestra qué referencias
    crearía, actualizaría o dejaría igual, con el precio actual y el previsto de
    **$350.000 COP**. Esta ejecución es de solo lectura y no crea un respaldo.
+   Solo se considera válida si Actions muestra las 14 referencias, el resumen
+   y `Reviewed plan SHA-256`. Si falta alguno, el workflow falla: no uses ese
+   resultado para aprobar una aplicación.
 2. Revisa el plan y obtén la confirmación del responsable. Evita editar esos
    productos en el admin durante la operación. Ejecuta `apply` y pega el hash
    `Reviewed plan SHA-256` del plan aprobado en `reviewed_plan`.
