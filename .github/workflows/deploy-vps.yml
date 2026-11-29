@@ -1,0 +1,96 @@
+name: "Deploy to VPS"
+
+"on":
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+    steps:
+      - name: Set up SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          : "${VPS_SSH_KEY:?Missing VPS_SSH_KEY}"
+          : "${VPS_KNOWN_HOSTS:?Missing VPS_KNOWN_HOSTS}"
+          umask 077
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/id_ed25519"
+          chmod 600 "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+
+      - name: Deploy on the VPS
+        run: |
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -i "$HOME/.ssh/id_ed25519" -- "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /opt/ferready/repo
+          git fetch --depth=1 origin main
+
+          # Refuse a target that could overwrite the VPS-local .env or its parent directories.
+          if ! git cat-file -e FETCH_HEAD:infra/production/docker-compose.yml ||
+             git cat-file -e FETCH_HEAD:infra/production/.env 2>/dev/null; then
+            printf '%s\n' 'Deploy aborted: the target must contain the Compose file and must not track infra/production/.env.' >&2
+            exit 1
+          fi
+          git reset --hard FETCH_HEAD
+
+          if [[ ! -f infra/production/.env ]]; then
+            printf '%s\n' 'Deploy aborted: infra/production/.env is missing on the VPS.' >&2
+            exit 1
+          fi
+
+          docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml up -d --build
+          docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml ps
+          REMOTE
+
+      - name: Check health on the VPS
+        run: |
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -i "$HOME/.ssh/id_ed25519" -- "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+
+          require_http_200() {
+            local url="$1" status attempt
+            for attempt in {1..12}; do
+              if status="$(curl -sS -o /dev/null -w '%{http_code}' --noproxy '*' --max-time 5 "$url")" &&
+                 [[ "$status" == 200 ]]; then
+                printf '%s returned HTTP 200\n' "$url"
+                return 0
+              fi
+              if (( attempt < 12 )); then sleep 5; fi
+            done
+            printf 'Health check failed for %s: expected HTTP 200, got %s\n' "$url" "${status:-no response}" >&2
+            return 1
+          }
+
+          require_http_200 http://127.0.0.1:18400/
+          require_http_200 http://127.0.0.1:18410/health
+          REMOTE
+
+      - name: Check the public site
+        continue-on-error: true
+        run: |
+          if ! curl -fsS -o /dev/null --retry 4 --retry-delay 3 --retry-all-errors \
+            --max-time 15 https://ferready.odelza.com; then
+            printf '%s\n' '::warning::The public site check failed after retries; the VPS health checks passed.'
+            exit 1
+          fi
