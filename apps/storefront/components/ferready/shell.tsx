@@ -83,6 +83,7 @@ type CartContextValue = {
   cart: CartItem[];
   ready: boolean;
   busy: boolean;
+  eligibleSlugs: string[];
   error: string;
   retry: () => void;
   saveSelection: (slug: string, quantity: number) => Promise<boolean>;
@@ -115,8 +116,11 @@ export function DemoShell({ children, informational = false, approvedCategories 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [eligibleSlugs, setEligibleSlugs] = useState<string[]>([]);
   const [cartError, setCartError] = useState<{ message: string; operation: "load" | "save" } | null>(null);
   const saving = useRef(false);
+  const loading = useRef(false);
+  const requestVersion = useRef(0);
   const [toast, setToast] = useState("");
   const [menu, setMenu] = useState(false);
   const menuTrigger = useRef<HTMLButtonElement>(null);
@@ -173,19 +177,28 @@ export function DemoShell({ children, informational = false, approvedCategories 
     setReady(true);
   }, [informational]);
   async function loadSelection() {
-    if (saving.current) return;
+    if (saving.current || loading.current) return;
+    loading.current = true;
+    const version = requestVersion.current;
     try {
       const response = await fetch("/api/selection-cart", { cache: "no-store" });
       if (!response.ok) throw new Error();
       const data = await response.json();
+      if (version !== requestVersion.current) return;
       setCart(data.items);
+      setEligibleSlugs(data.eligible_slugs ?? []);
       setCartError(null);
-    } catch { setCartError({ message: "No pudimos cargar el carrito. Intenta de nuevo.", operation: "load" }); }
-    finally { setReady(true); }
+    } catch {
+      if (version !== requestVersion.current) return;
+      setEligibleSlugs([]);
+      setCartError({ message: "No pudimos cargar el carrito. Intenta de nuevo.", operation: "load" });
+    }
+    finally { loading.current = false; setReady(true); }
   }
   async function saveSelection(slug: string, quantity: number) {
     if (saving.current) return false;
     saving.current = true;
+    requestVersion.current += 1;
     setBusy(true);
     setCartError(null);
     try {
@@ -196,6 +209,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       if (!response.ok) throw new Error();
       const data = await response.json();
       setCart(data.items);
+      setEligibleSlugs(data.eligible_slugs ?? []);
       setToast(quantity > 0 ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Producto eliminado del carrito.");
       const channel = new BroadcastChannel("ferready-selection");
       channel.postMessage("updated");
@@ -203,6 +217,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       return true;
     } catch {
       setCartError({ message: "No pudimos guardar el carrito. Intenta de nuevo.", operation: "save" });
+      setEligibleSlugs([]);
       return false;
     } finally { saving.current = false; setBusy(false); }
   }
@@ -241,7 +256,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
   };
   return (
     <CartContext.Provider
-      value={{ cart, ready, busy, error, retry: () => { void loadSelection(); }, saveSelection, setQuantity, add, addSelection, clear: () => { if (!informational) setCart([]); } }}
+      value={{ cart, ready, busy, eligibleSlugs, error, retry: () => { void loadSelection(); }, saveSelection, setQuantity, add, addSelection, clear: () => { if (!informational) setCart([]); } }}
     >
       <div className="ferready campaign-theme neutral-template" style={Object.fromEntries(Object.entries(storefront.tokens).map(([key, value]) => [`--template-${key}`, value])) as CSSProperties}>
         <a className="skip-link" href="#contenido">

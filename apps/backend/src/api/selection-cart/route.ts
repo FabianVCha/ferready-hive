@@ -3,6 +3,8 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { Modules } from "@medusajs/framework/utils";
 import SelectionCartService from "../../modules/selection-cart/service";
 import { SELECTION_CART_MODULE } from "../../modules/selection-cart";
+import { HANDLES } from "../../scripts/ferready-first15-plan";
+import { eligibleFirst15 } from "./first15-eligibility";
 
 function session(req: MedusaRequest): string | null {
   const token = req.headers["x-selection-token"];
@@ -10,13 +12,25 @@ function session(req: MedusaRequest): string | null {
     ? createHash("sha256").update(token).digest("hex") : null;
 }
 
-async function respond(req: MedusaRequest, res: MedusaResponse, hash: string) {
+async function readEligibility(req: MedusaRequest) {
+  try {
+    return await eligibleFirst15(req.scope);
+  } catch {
+    return new Map<string, string>();
+  }
+}
+
+async function respond(req: MedusaRequest, res: MedusaResponse, hash: string, eligibility?: Map<string, string>) {
   const service: SelectionCartService = req.scope.resolve(SELECTION_CART_MODULE);
-  const lines = await service.listSelectionLines({ session_hash: hash }, { take: 100 });
+  const [lines, eligible] = await Promise.all([
+    service.listSelectionLines({ session_hash: hash }, { take: 100 }),
+    eligibility ?? readEligibility(req),
+  ]);
   res.setHeader("Cache-Control", "no-store");
   res.json({
     pricing_status: "pending",
     checkout_allowed: false,
+    eligible_slugs: [...eligible.keys()].sort(),
     items: lines.filter((line) => line.quantity > 0).map(({ slug, quantity }) => ({ slug, quantity })),
   });
 }
@@ -36,17 +50,39 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       !Number.isInteger(body.quantity) || (body.quantity as number) < 0 || (body.quantity as number) > 20) {
     res.status(400).json({ message: "Expected product slug and quantity from 0 to 20" }); return;
   }
-  const products = req.scope.resolve(Modules.PRODUCT);
-  const [product] = await products.listProducts({ handle: body.slug }, { select: ["id", "handle", "metadata"] });
-  if (!product || !product.metadata?.approved_by || !product.metadata?.reference ||
-      product.metadata?.pricing_status !== "quote_required") {
-    res.status(404).json({ message: "Approved pending-price product not found" }); return;
-  }
   const service: SelectionCartService = req.scope.resolve(SELECTION_CART_MODULE);
+  const slug = body.slug;
+  const quantity = body.quantity as number;
+  const saved = await service.listSelectionLines({ session_hash: hash, slug });
+  if (quantity === 0) {
+    for (const line of saved) await service.updateSelectionLines({ id: line.id, quantity: 0 });
+    await respond(req, res, hash);
+    return;
+  }
+
+  const eligibility = await readEligibility(req);
+  let productId = eligibility.get(slug);
+  if (!productId) {
+    // Existing lines remain removable and can be reduced after eligibility is
+    // withdrawn. Historical lines retain the previous approved-cart policy.
+    if (saved.length === 1 && saved[0].quantity > 0) {
+      if (quantity <= saved[0].quantity) productId = saved[0].product_id;
+      else if (!HANDLES.includes(slug)) {
+        const [product] = await req.scope.resolve(Modules.PRODUCT).listProducts(
+          { handle: slug }, { select: ["id", "metadata"] },
+        );
+        if (product?.id === saved[0].product_id && product.metadata?.approved_by &&
+            product.metadata.reference && product.metadata.pricing_status === "quote_required") productId = product.id;
+      }
+    }
+    if (!productId) {
+      res.status(404).json({ message: "Approved selection product not available" }); return;
+    }
+  }
   // Stable primary key prevents duplicate product lines, even on request retries.
-  const id = `sel_${createHash("sha256").update(`${hash}:${product.id}`).digest("hex")}`;
+  const id = `sel_${createHash("sha256").update(`${hash}:${productId}`).digest("hex")}`;
   const [existing] = await service.listSelectionLines({ id });
-  const data = { id, session_hash: hash, product_id: product.id, slug: body.slug, quantity: body.quantity as number };
+  const data = { id, session_hash: hash, product_id: productId, slug, quantity };
   if (existing) await service.updateSelectionLines(data);
   else {
     try { await service.createSelectionLines(data); }
@@ -57,5 +93,5 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       await service.updateSelectionLines(data);
     }
   }
-  await respond(req, res, hash);
+  await respond(req, res, hash, eligibility);
 }

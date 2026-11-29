@@ -38,7 +38,6 @@ export const approvedVisualCatalog: VisualCatalog = {
     source: product.source_url ?? "",
     specs: { Código: product.reference, ...(product.model ? { Modelo: product.model } : {}), ...product.specifications },
     reference: product.reference,
-    selectionAvailable: false,
     model: product.model ?? undefined,
   })),
   categories: approvedCatalog.categories.map((category) => ({
