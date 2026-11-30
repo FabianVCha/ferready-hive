@@ -48,8 +48,20 @@ for (const [name, output] of Object.entries({
   });
 }
 
-test("apply requires explicit Medusa verification after its 14-row result", () => {
-  const apply = preview.replace("Catalog: preview", "Catalog: apply").split("\n").slice(0, -2).join("\n");
-  assert.equal(verify(apply, "apply").status, 1);
-  assert.equal(verify(`${apply}\nVerified 14 draft prices in Medusa.`, "apply").status, 0);
+const apply = preview.replace("Catalog: preview", "Catalog: apply").split("\n").slice(0, -2).join("\n");
+const backup = "Verified compressed pre-apply database backup: /opt/ferready/catalog-backups/example.sql.gz";
+const verification = "Verified 14 draft prices in Medusa.";
+
+test("apply accepts the Medusa verification alongside the backup diagnostic", () => {
+  const result = verify(`${backup}\n${apply}\n${verification}`, "apply");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `${apply}\n${verification}\n`);
+});
+
+test("apply rejects missing, incorrect or duplicate Medusa verification despite a verified backup", () => {
+  for (const ending of ["", "Verified 13 draft prices in Medusa.", `${verification}\n${verification}`, `${verification}\nVerified 13 draft prices in Medusa.`]) {
+    const result = verify(`${backup}\n${apply}\n${ending}`, "apply");
+    assert.equal(result.status, 1, ending);
+    assert.equal(result.stdout, "");
+  }
 });
