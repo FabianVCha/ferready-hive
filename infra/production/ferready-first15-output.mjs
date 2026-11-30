@@ -13,7 +13,8 @@ function validate(stdout) {
 
   const lines = stdout.split(/\r?\n/);
   const exactlyOne = (prefix, pattern) => {
-    const matches = lines.filter((line) => line.startsWith(prefix));
+    const matches = lines.filter((line) =>
+      typeof prefix === "string" ? line.startsWith(prefix) : prefix.test(line));
     if (matches.length !== 1 || !pattern.test(matches[0])) {
       throw new Error(`Missing or invalid output: ${prefix}`);
     }
@@ -42,7 +43,8 @@ function validate(stdout) {
         exactlyOne("Drafts awaiting the selection marker:", /^Drafts awaiting the selection marker: (?:[0-9]|1[0-4])$/),
         exactlyOne("Reviewed plan SHA-256:", /^Reviewed plan SHA-256: [a-f0-9]{64}$/),
       ]
-    : [exactlyOne("Verified ", /^Verified 14 draft prices in Medusa\.$/)];
+    // The backup diagnostic also starts with "Verified"; only count price reports.
+    : [exactlyOne(/^Verified \S+ draft prices\b/, /^Verified 14 draft prices in Medusa\.$/)];
 
   return [header, ...rows, summary, ...ending].join("\n");
 }
