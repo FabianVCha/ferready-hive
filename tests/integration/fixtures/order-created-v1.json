@@ -1,0 +1,39 @@
+{
+  "type": "order.created",
+  "event_id": "fictional-event",
+  "order": {
+    "external_id": "fictional-external-order",
+    "number": "TEST-ORDER-001",
+    "recipient": {
+      "first_name": "Test",
+      "last_name": "Recipient",
+      "phone": "+570000000000"
+    },
+    "buyer": { "name": "Fictional Buyer" },
+    "address": {
+      "country": "CO",
+      "region": "Test region",
+      "city": "Test city",
+      "address_1": "Fictional delivery address",
+      "postal_code": "00100"
+    },
+    "currency": "COP",
+    "subtotal": 24000,
+    "discount": 1000,
+    "shipping": 3000,
+    "tax": 2000,
+    "total": 28000,
+    "payment_method": "cash_on_delivery",
+    "payment_status": "pending",
+    "amount_due": 28000,
+    "items": [{
+      "sku": "TEST-SKU",
+      "name": "Fictional product at purchase",
+      "variant": "Fictional variant",
+      "quantity": 2,
+      "unit_price": 12000,
+      "discount": 1000,
+      "total": 23000
+    }]
+  }
+}

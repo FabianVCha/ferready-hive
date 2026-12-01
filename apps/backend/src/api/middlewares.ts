@@ -4,6 +4,8 @@ import { configureStoreSearch, defineMiddlewares } from '@medusajs/framework/htt
 // the route narrows it to published products in the key's sales channels.
 export default defineMiddlewares({
   routes: [
+    { method: ['POST'], matcher: '/webhooks/orders/v1', bodyParser: false },
+    { method: ['PATCH'], matcher: '/admin/received-orders/:id', bodyParser: false },
     {
       method: ['POST'],
       matcher: '/store/search',

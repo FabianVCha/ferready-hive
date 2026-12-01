@@ -8,7 +8,10 @@ loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 const poolMax = Number(process.env.DB_POOL_MAX ?? 20)
 
 module.exports = defineConfig({
-  modules: [{ resolve: "./src/modules/selection-cart" }],
+  modules: [
+    { resolve: "./src/modules/selection-cart" },
+    { resolve: "./src/modules/order-intake" },
+  ],
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,
     databaseDriverOptions: {
