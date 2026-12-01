@@ -106,6 +106,10 @@ borradores y sin precios. El carrito guarda la selección en Medusa/PostgreSQL,
 sin habilitar pedidos ni pagos mientras faltan los datos comerciales.
 Operación y pruebas E2E: [carrito persistente](docs/ferready-persistent-cart.md).
 
+Los pedidos de un emisor externo se pueden recibir y operar por un API
+independiente, deshabilitado por defecto. No activa el checkout del
+storefront. Ver [pedidos y envíos](docs/order-intake.md).
+
 ### Demostración con identidad Ferready
 
 Activa `FERREADY_DEMO=1` para usar la tienda Ferready sin backend. Conserva el
