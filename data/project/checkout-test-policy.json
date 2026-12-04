@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "unit_price_cop": 5000,
+  "initial_stock": 10,
+  "sku_prefix": "checkout-test-"
+}

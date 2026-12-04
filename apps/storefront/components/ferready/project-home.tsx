@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useVisualCatalog } from "./catalog-context";
 import { ProductFigure } from "./product-figure";
+import { TestCheckoutDetails } from "./storefront";
+import { money } from "./catalog";
 import "./project-home.css";
 
 // Brand paths: Simple Icons (CC0), https://github.com/simple-icons/simple-icons.
@@ -116,7 +118,7 @@ export function ProjectHome() {
         <h1 id="client-title">Manos a<br />la obra.</h1>
         <p>Somos Ferready. Herramientas, materiales y accesorios para construir, reparar y darle forma a tu próximo proyecto.</p>
         <Link className="client-action" href="/catalogo">Explorar el catálogo</Link>
-        <p className="client-selection-note">Explora referencias y guarda tu selección. Precio y disponibilidad por confirmar.</p>
+        <p className="client-selection-note">{current?.testCheckout ? "Explora referencias TEST y guarda tu selección sin reserva ni cobro. La compra de prueba es independiente." : "Explora referencias y guarda tu selección. Precio y disponibilidad por confirmar."}</p>
         <a className="client-company-link" href="#empresa">Conoce Ferready</a>
       </div>
       {current && <div className="client-showroom" ref={scene} data-idle={running ? "running" : "paused"} data-motion={pointer ? "pointer" : "keyboard"}
@@ -131,7 +133,7 @@ export function ProjectHome() {
             <span className="hero-object-sway"><ProductFigure src={product.image} alt={product.name} priority preservePixels /></span>
           </button>)}
         </div>
-        <div className="client-showroom-caption" aria-live={manualSelection ? "polite" : "off"}><div><span>En nuestra selección</span><h2>{homeProductName(current)}</h2></div><Link href={`/p/${current.slug}`} aria-label={`Conocer ${current.name}`}>Conocer el producto</Link></div>
+        <div className="client-showroom-caption" aria-live={manualSelection ? "polite" : "off"}><div><span>En nuestra selección</span><h2>{homeProductName(current)}</h2>{current.testCheckout && current.price !== null && <p>{money(current.price)} COP · TEST</p>}<TestCheckoutDetails product={current} /></div><Link href={`/p/${current.slug}`} aria-label={`Conocer ${current.name}`}>Conocer el producto</Link></div>
       </div>}
       <div className="client-hero-bottom"><span>Para el hogar. Para el oficio. Para hacer.</span><span>Bogotá · Soacha · Chía</span></div>
     </section>
@@ -149,9 +151,9 @@ export function ProjectHome() {
     </section>
     <section className="client-selection" aria-labelledby="selection-title">
       <div className="client-section-heading"><h2 id="selection-title">Un buen comienzo.</h2><Link href="/catalogo">Ver todas las referencias</Link></div>
-      <div className="client-selection-grid">{selection.map(product => <Link href={`/p/${product.slug}`} key={product.slug} aria-label={`Conocer ${product.name}`}><div><img src={product.image} alt={product.name} width="500" height="500" /></div><span>{product.brand}</span><h3>{homeProductName(product)}</h3><p>Conocer el producto</p></Link>)}</div>
+      <div className="client-selection-grid">{selection.map(product => <Link href={`/p/${product.slug}`} key={product.slug} aria-label={`Conocer ${product.name}`}><div><img src={product.image} alt={product.name} width="500" height="500" /></div><span>{product.brand}</span><h3>{homeProductName(product)}</h3>{product.testCheckout && product.price !== null && <><p>{money(product.price)} COP · TEST</p><p>Existencias iniciales de prueba: {product.testCheckout.initialStock}; no indica disponibilidad actual.</p></>}<p>Conocer el producto</p></Link>)}</div>
     </section>
-    <section className="client-coverage" id="cobertura" aria-labelledby="coverage-title"><div><h2 id="coverage-title">Cerca de<br />tu proyecto.</h2><p>Prepara tu selección con las referencias que necesitas.</p><p>Precio, disponibilidad y condiciones de entrega por confirmar.</p><Link href="/catalogo">Ver catálogo</Link></div><ul className="client-places" aria-label="Ciudades de cobertura"><li>Bogotá</li><li>Soacha</li><li>Chía</li></ul></section>
+    <section className="client-coverage" id="cobertura" aria-labelledby="coverage-title"><div><h2 id="coverage-title">Cerca de<br />tu proyecto.</h2><p>Prepara tu selección con las referencias que necesitas.</p><p>{current?.testCheckout ? "Disponibilidad y entrega de prueba validadas por el servidor al iniciar el checkout TEST." : "Precio, disponibilidad y condiciones de entrega por confirmar."}</p><Link href="/catalogo">Ver catálogo</Link></div><ul className="client-places" aria-label="Ciudades de cobertura"><li>Bogotá</li><li>Soacha</li><li>Chía</li></ul></section>
     <section className="client-socials" aria-labelledby="socials-title">
       <div><h2 id="socials-title">Redes sociales</h2><p>Encuéntranos en Facebook y TikTok. Instagram, próximamente.</p></div>
       <ul aria-label="Redes de Ferready">{socialProfiles.map(profile => {

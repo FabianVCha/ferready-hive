@@ -22,6 +22,8 @@ jobs:
         run: node scripts/validate-catalog.mjs
       - name: Validate template manifest
         run: node --test scripts/template-manifest.test.mjs
+      - name: Validate payment deployment configuration
+        run: node --test scripts/pasarela-env.test.mjs scripts/pasarela-deploy.test.mjs scripts/checkout-test-deployment.test.mjs
 
   storefront:
     name: storefront
@@ -62,5 +64,7 @@ jobs:
         run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Unit tests
+        run: npm run test:unit
       - name: Build
         run: npm run build

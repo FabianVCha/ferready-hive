@@ -9,6 +9,7 @@ import { objectives } from "@/data/ferready-objectives";
 /** Visual content is independent of simulated cart and checkout fixtures. */
 export type DisplayProduct = Omit<DemoProduct, "price"> & {
   price: number | null;
+  testCheckout?: { sku: string; initialStock: number; enabled: boolean };
   reference?: string;
   model?: string;
   cardTitle?: string;

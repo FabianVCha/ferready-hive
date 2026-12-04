@@ -3,6 +3,10 @@ import input from "../../../data/project/first15-truper.json";
 import { projectConfig } from "@/data/project-config.mjs";
 import { first15Categories, first15Discovery } from "@/data/first15-discovery";
 import type { VisualCatalog } from "@/components/ferready/catalog-context";
+// @ts-expect-error The plain-JS policy projection is validated by catalog-test-policy.test.mjs.
+import { checkoutTestProducts as policyProducts } from "@/data/checkout-test-policy.mjs";
+
+const checkoutTestProducts: { reference: string; sku: string; unitPriceCOP: number; initialStock: number }[] = policyProducts;
 
 const result = validateCatalog({
   ...input,
@@ -28,7 +32,11 @@ export const approvedVisualCatalog: VisualCatalog = {
     brand: product.brand ?? "",
     category: approvedCatalog.categories.find((category) => category.handle === product.category)!.name,
     categorySlug: product.category,
-    price: product.price_cop,
+    price: checkoutTestProducts.find(item => item.reference === product.reference)?.unitPriceCOP ?? product.price_cop,
+    testCheckout: (() => {
+      const item = checkoutTestProducts.find(item => item.reference === product.reference);
+      return item ? { sku: item.sku, initialStock: item.initialStock, enabled: process.env.CHECKOUT_TEST_ENABLED === "1" } : undefined;
+    })(),
     image: product.gallery[0]?.src ?? product.images[0] ?? "",
     gallery: product.gallery,
     missingImage: product.images.length === 0,
