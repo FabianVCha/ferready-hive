@@ -14,16 +14,6 @@ import { useVisualCatalog, type DisplayProduct } from "./catalog-context";
 import { PendingPriceAdd } from "./selection-cart";
 import { useCatalogRouteReady } from "./route-motion";
 
-export function TestCheckoutDetails({ product }: { product: DisplayProduct }) {
-  if (!product.testCheckout) return null;
-  return <div>
-    <p>Existencias iniciales de prueba: {product.testCheckout.initialStock}. Este valor no indica disponibilidad actual.</p>
-    {product.testCheckout.enabled
-      ? <Link className="text-link" href={`/checkout-test?sku=${encodeURIComponent(product.testCheckout.sku)}`}>Comprar en prueba (TEST)</Link>
-      : <p>Configuración del checkout de prueba pendiente.</p>}
-  </div>;
-}
-
 export function ProductCard({ product, catalog = false }: { product: DisplayProduct; catalog?: boolean }) {
   const { add, ready } = useCart();
   const { informational } = useVisualCatalog();
@@ -51,7 +41,7 @@ export function ProductCard({ product, catalog = false }: { product: DisplayProd
           {Object.values(product.specs).slice(0, 2).join(" · ")}
         </p>
         <div className="product-price-row">
-          <span className={informational ? "quote-status" : undefined}>{product.testCheckout && product.price !== null ? `${money(product.price)} COP · TEST` : informational ? "Precio y disponibilidad por confirmar" : product.price === null ? "Precio por confirmar" : money(product.price)}</span>
+          <span className={informational ? "quote-status" : undefined}>{informational ? "Precio y disponibilidad por confirmar" : product.price === null ? "Precio por confirmar" : money(product.price)}</span>
           {!informational && product.price !== null && <AddButton
             disabled={!ready}
             className="quick-add"
@@ -60,7 +50,6 @@ export function ProductCard({ product, catalog = false }: { product: DisplayProd
           >
           </AddButton>}
         </div>
-        <TestCheckoutDetails product={product} />
       </div>
     </article>
   );
@@ -312,7 +301,6 @@ function catalogHref(category: string, filters: { q?: string; brand?: string; so
 export function CatalogView({ category = "" }: { category?: string }) {
   const routeContent = useCatalogRouteReady();
   const { products, categories, informational, pending = [] } = useVisualCatalog();
-  const testCatalog = products.some(product => product.testCheckout);
   const params = useSearchParams();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const brands = Array.from(new Set(products.map((p) => p.brand).filter(Boolean)));
@@ -371,7 +359,7 @@ export function CatalogView({ category = "" }: { category?: string }) {
         <p>
           {informational ? "Consulta las referencias y sus características." : "Tu espacio para presentar productos."}
           <br />
-          {testCatalog ? "Precios TEST. Existencias iniciales, no disponibilidad actual. Selección sin reserva ni cobro; checkout de prueba independiente." : informational ? "Precio y disponibilidad por confirmar; sin compra en línea." : "Encuentra lo que buscas y revisa sus detalles."}
+          {informational ? "Precio y disponibilidad por confirmar; sin compra en línea." : "Encuentra lo que buscas y revisa sus detalles."}
         </p>
       </div>
       <div className="catalog-toolbar">
@@ -432,9 +420,9 @@ export function CatalogView({ category = "" }: { category?: string }) {
           <div className="filter-note">
             <Icon name="pin" />
             <p>
-              {testCatalog ? "Disponibilidad actual" : informational ? "Precio y disponibilidad" : "Envíos de ejemplo,"}
+              {informational ? "Precio y disponibilidad" : "Envíos de ejemplo,"}
               <br />
-              {testCatalog ? "validada en checkout TEST." : informational ? "por confirmar." : "por personalizar."}
+              {informational ? "por confirmar." : "por personalizar."}
             </p>
             {!informational && <Link href="/informacion">Consulta los envíos</Link>}
           </div>
@@ -518,8 +506,8 @@ export function ProductView({ product }: { product: DisplayProduct }) {
               Ver ficha técnica <Icon name="arrow" />
             </a>
             <p>Código {product.reference} · Modelo {product.model}</p>
-            <p className="detail-price">{product.testCheckout && product.price !== null ? `${money(product.price)} COP · TEST` : "Precio por confirmar"}</p>
-            {product.testCheckout ? <><TestCheckoutDetails product={product} /><p>La selección del carrito no reserva existencias ni realiza cobros. La compra de prueba es independiente.</p></> : <p>Precio y disponibilidad por confirmar. Sin compra en línea.</p>}
+            <p className="detail-price">Precio por confirmar</p>
+            <p>Precio y disponibilidad por confirmar. Sin compra en línea.</p>
             {!eligibleSlugs.includes(product.slug)
               ? <p>Ficha informativa. Selección para cotización pendiente de habilitar.</p>
               : <PendingPriceAdd slug={product.slug} />}

@@ -87,7 +87,7 @@ export function ProductExplorer({ product, active, onChange }: {
             </>}
             {id === "care" && <>
               <p>Consulta las indicaciones de uso y mantenimiento del fabricante para esta referencia.</p>
-              <p>{product.testCheckout ? "Precio TEST. La disponibilidad actual y el envío de prueba se validan con el servidor al iniciar el checkout TEST. Las condiciones comerciales y garantías siguen por confirmar." : "Precio, disponibilidad, cobertura, tarifas y garantías comerciales por confirmar. Este catálogo no habilita compras en línea."}</p>
+              <p>Precio, disponibilidad, cobertura, tarifas y garantías comerciales por confirmar. Este catálogo no habilita compras en línea.</p>
               {product.source && (
                 <a href={product.source} target="_blank" rel="noreferrer" className="text-link">
                   Consultar ficha del fabricante <Icon name="diagonal" size={18} />

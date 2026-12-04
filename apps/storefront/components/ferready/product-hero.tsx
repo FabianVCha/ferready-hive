@@ -8,7 +8,6 @@ import { AddButton } from "./selection-motion";
 import { useCart } from "./shell";
 import { SafeImage } from "./safe-image";
 import { useVisualCatalog, type DisplayProduct } from "./catalog-context";
-import { TestCheckoutDetails } from "./storefront";
 
 export function ProductHero({ config = heroConfig }: { config?: typeof heroConfig }) {
   const { products: visualProducts, informational } = useVisualCatalog();
@@ -103,11 +102,10 @@ export function ProductHero({ config = heroConfig }: { config?: typeof heroConfi
     </div>
     <div className="hero-detail" aria-live={manualSelection ? "polite" : "off"} aria-atomic="true">
       <h2><Link href={`/p/${current.slug}`}>{current.product.name}</Link></h2>
-      <strong>{current.product.price === null ? "Precio por confirmar" : money(current.product.price)} {current.product.testCheckout ? <small>COP · TEST</small> : !informational && <small>COP</small>}</strong>
-      <span className="hero-price-note">{current.product.testCheckout ? "Precio exclusivo de prueba" : informational ? "Precio y disponibilidad por confirmar" : "Precio de demostración"}</span>
-      <TestCheckoutDetails product={current.product} />
+      <strong>{current.product.price === null ? "Precio por confirmar" : money(current.product.price)} {!informational && <small>COP</small>}</strong>
+      <span className="hero-price-note">{informational ? "Precio y disponibilidad por confirmar" : "Precio de demostración"}</span>
       <div className="hero-actions">{!informational && <AddButton key={current.slug} className="button button-red" disabled={!ready} onClick={() => add(current.slug)}>Agregar al carrito</AddButton>}<Link className={informational ? "button button-red" : "hero-product-link"} href={`/p/${current.slug}`}>Ver ficha del producto</Link></div>
-      <small className="hero-disclosure">{current.product.testCheckout ? "Selección sin reserva ni cobro. Checkout TEST independiente." : informational ? "Catálogo informativo. Sin compra en línea." : "Imágenes, productos y precios de ejemplo. Personaliza el catálogo antes de publicar."}</small>
+      <small className="hero-disclosure">{informational ? "Catálogo informativo. Sin compra en línea." : "Imágenes, productos y precios de ejemplo. Personaliza el catálogo antes de publicar."}</small>
       <Link className="hero-catalog-link" href="/catalogo">Explorar todo el catálogo</Link>
     </div>
   </section>;

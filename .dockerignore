@@ -19,6 +19,3 @@ scripts/__pycache__
 .env
 .env.local
 .env.*.local
-# Private runtime configuration must never enter the Docker build context.
-**/.env
-**/.env.*

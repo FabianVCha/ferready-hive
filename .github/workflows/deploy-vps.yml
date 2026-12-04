@@ -21,28 +21,6 @@ jobs:
       VPS_HOST: ${{ secrets.VPS_HOST }}
       VPS_USER: ${{ secrets.VPS_USER }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Validate payment deployment tooling
-        run: node --test scripts/pasarela-env.test.mjs scripts/pasarela-deploy.test.mjs scripts/checkout-test-deployment.test.mjs
-
-      - name: Prepare private payment environment
-        env:
-          CHECKOUT_TEST_ENABLED: ${{ vars.CHECKOUT_TEST_ENABLED || '0' }}
-          CHECKOUT_TEST_RUNTIME: ${{ vars.CHECKOUT_TEST_RUNTIME || 'vps-test' }}
-          MERCADOPAGO_ACCESS_TOKEN: ${{ secrets.MERCADOPAGO_ACCESS_TOKEN }}
-          MERCADOPAGO_WEBHOOK_SECRET: ${{ secrets.MERCADOPAGO_WEBHOOK_SECRET }}
-          MERCADOPAGO_TEST_SELLER_ID: ${{ vars.MERCADOPAGO_TEST_SELLER_ID }}
-          CHECKOUT_TEST_BACKEND_PUBLIC_URL: ${{ vars.CHECKOUT_TEST_BACKEND_PUBLIC_URL || 'https://ferready.odelza.com' }}
-          CHECKOUT_TEST_STOREFRONT_URL: ${{ vars.CHECKOUT_TEST_STOREFRONT_URL || 'https://ferready.odelza.com' }}
-        run: |
-          umask 077
-          node scripts/pasarela-env.mjs --output "$RUNNER_TEMP/ferready-pasarela.env"
-
       - name: Set up SSH
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -57,20 +35,6 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
 
-      - name: Stage private payment configuration on the VPS
-        run: |
-          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -i "$HOME/.ssh/id_ed25519" -- "$VPS_USER@$VPS_HOST" '
-              set -eu
-              umask 077
-              temporary=$(mktemp /opt/ferready/repo/infra/production/.env.pasarela.stage.XXXXXX)
-              trap "rm -f -- \"$temporary\"" EXIT
-              cat > "$temporary"
-              chmod 600 "$temporary"
-              mv -f -- "$temporary" /opt/ferready/repo/infra/production/.env.pasarela.pending
-            ' < "$RUNNER_TEMP/ferready-pasarela.env"
-
       - name: Deploy on the VPS
         run: |
           ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
@@ -80,12 +44,10 @@ jobs:
           cd /opt/ferready/repo
           git fetch --depth=1 origin main
 
-          # Neither private environment file may be supplied by a Git target.
+          # Refuse a target that could overwrite the VPS-local .env or its parent directories.
           if ! git cat-file -e FETCH_HEAD:infra/production/docker-compose.yml ||
-             git cat-file -e FETCH_HEAD:infra/production/.env 2>/dev/null ||
-             git cat-file -e FETCH_HEAD:infra/production/.env.pasarela 2>/dev/null ||
-             git cat-file -e FETCH_HEAD:infra/production/.env.pasarela.pending 2>/dev/null; then
-            printf '%s\n' 'Deploy aborted: Compose is required and private environment files must not be tracked.' >&2
+             git cat-file -e FETCH_HEAD:infra/production/.env 2>/dev/null; then
+            printf '%s\n' 'Deploy aborted: the target must contain the Compose file and must not track infra/production/.env.' >&2
             exit 1
           fi
           git reset --hard FETCH_HEAD
@@ -95,17 +57,8 @@ jobs:
             exit 1
           fi
 
-          if [[ ! -f infra/production/.env.pasarela.pending || -L infra/production/.env.pasarela.pending ]]; then
-            printf '%s\n' 'Deploy aborted: private payment configuration was not staged safely.' >&2
-            exit 1
-          fi
-          chmod 600 infra/production/.env.pasarela.pending
-          mv -f -- infra/production/.env.pasarela.pending infra/production/.env.pasarela
-
-          docker compose --env-file infra/production/.env --env-file infra/production/.env.pasarela \
-            -f infra/production/docker-compose.yml up -d --build
-          docker compose --env-file infra/production/.env --env-file infra/production/.env.pasarela \
-            -f infra/production/docker-compose.yml ps
+          docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml up -d --build
+          docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml ps
           REMOTE
 
       - name: Check health on the VPS
@@ -141,7 +94,3 @@ jobs:
             printf '%s\n' '::warning::The public site check failed after retries; the VPS health checks passed.'
             exit 1
           fi
-
-      - name: Remove runner payment configuration
-        if: always()
-        run: rm -f -- "$RUNNER_TEMP/ferready-pasarela.env"
