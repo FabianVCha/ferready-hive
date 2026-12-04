@@ -113,6 +113,7 @@ function Brand({ dark = false, showMark = false }: { dark?: boolean; showMark?: 
 }
 
 export function DemoShell({ children, informational = false, approvedCategories = [], visualCatalog }: { children: React.ReactNode; informational?: boolean; approvedCategories?: { handle: string; name: string }[]; visualCatalog?: VisualCatalog }) {
+  const testCatalog = visualCatalog?.products.some(product => product.testCheckout);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -264,7 +265,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
         </a>
         <div className="announcement">
           <span>
-            <Icon name="truck" size={17} /> {informational ? "Catálogo informativo · sin compra en línea" : "Tienda de demostración."}
+            <Icon name="truck" size={17} /> {testCatalog ? "Catálogo TEST · selección sin reserva ni cobro" : informational ? "Catálogo informativo · sin compra en línea" : "Tienda de demostración."}
           </span>
           <span>
             Bogotá y alrededores <Icon name="pin" size={15} />
@@ -362,15 +363,15 @@ export function DemoShell({ children, informational = false, approvedCategories 
               <Icon name="pin" size={26} />
               <p>
                 {informational ? projectHome ? "Catálogo de herramientas y accesorios." : "Catálogo aprobado." : "Plantilla de demostración."}
-                <br />{informational ? projectHome ? "Selección sin pago en línea." : "Sin compra en línea." : "Personaliza tu información."}
+                <br />{testCatalog ? "Selección sin cobro. Checkout TEST independiente." : informational ? projectHome ? "Selección sin pago en línea." : "Sin compra en línea." : "Personaliza tu información."}
               </p>
-              <span>{informational ? "Precio y disponibilidad por confirmar." : "Precios en pesos colombianos."}</span>
+              <span>{testCatalog ? "Precios TEST en COP. Existencias iniciales, no disponibilidad actual." : informational ? "Precio y disponibilidad por confirmar." : "Precios en pesos colombianos."}</span>
             </div>
           </div>
           <div className="footer-bottom">
             <span>© {new Date().getFullYear()} {storefront.brandName}.</span>
             <span>
-              {informational ? projectHome ? "Precios y disponibilidad por confirmar." : "Referencias aprobadas · condiciones comerciales por confirmar." : "Prototipo privado · imágenes y condiciones comerciales de demostración."}
+              {testCatalog ? "Referencias de prueba · condiciones comerciales por confirmar." : informational ? projectHome ? "Precios y disponibilidad por confirmar." : "Referencias aprobadas · condiciones comerciales por confirmar." : "Prototipo privado · imágenes y condiciones comerciales de demostración."}
             </span>
             {!informational && <Link href="/informacion#demo">Acerca de esta demo</Link>}
           </div>

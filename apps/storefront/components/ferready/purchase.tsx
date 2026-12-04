@@ -15,6 +15,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
   const { cart, ready, busy, error, setQuantity } = useCart();
   const catalog = useVisualCatalog();
   const displayedProducts = selection ? catalog.products : products;
+  const testSelection = selection && catalog.products.some(product => product.testCheckout);
   const total = cartTotal(cart, products);
   return (
     <div className="page-pad purchase-page">
@@ -58,8 +59,9 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     </button>
                   </div>
                 </article>
-              ) : null;
-              return (
+               ) : null;
+              const testCheckout = selection && "testCheckout" in product ? product.testCheckout : undefined;
+               return (
                 <article className="cart-item" key={item.slug}>
                   <Link href={`/p/${item.slug}`}>
                     <SafeImage
@@ -74,7 +76,8 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     <h2>
                       <Link href={`/p/${item.slug}`}>{product.name}</Link>
                     </h2>
-                    <span>{product.price === null ? "Precio por confirmar" : `${money(product.price)} por unidad`}</span>
+                    <span>{product.price === null ? "Precio por confirmar" : `${money(product.price)}${testCheckout ? " COP · TEST" : ""} por unidad`}</span>
+                    {testCheckout && <p>Existencias iniciales de prueba: {testCheckout.initialStock}; no indica disponibilidad actual.</p>}
                     <button
                       className="remove-item"
                       disabled={busy}
@@ -84,7 +87,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     </button>
                   </div>
                   <div className="cart-item-controls">
-                    <strong>{product.price === null ? "Por definir" : money(product.price * item.quantity)}</strong>
+                    <strong>{product.price === null ? "Por definir" : `${money(product.price * item.quantity)}${testCheckout ? " COP · TEST" : ""}`}</strong>
                     <QuantityInput name={product.name} value={item.quantity} disabled={busy} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
                   </div>
                 </article>
@@ -111,7 +114,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
               <span>{selection ? "Por confirmar" : money(12000)}</span>
             </div>
             <p className="summary-note">
-              {selection ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Podrás elegir la zona en el siguiente paso."}
+              {testSelection ? "Carrito guardado sin reserva ni cobro. Los precios TEST no son una cotización comercial; la disponibilidad actual se valida en el checkout de prueba." : selection ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Podrás elegir la zona en el siguiente paso."}
             </p>
             <div className="summary-total">
               <span>Total estimado</span>
@@ -119,12 +122,13 @@ export function CartView({ selection = false }: { selection?: boolean }) {
             </div>
             {selection ? <>
               <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>
-              <button className="button button-red" disabled>Compra aún no disponible</button>
+              <button className="button button-red" disabled>{testSelection ? "Esta selección no inicia compras" : "Compra aún no disponible"}</button>
             </> : <Link href="/checkout" className="button button-red">
               Continuar con la compra <Icon name="arrow" size={20} />
             </Link>}
             <p className="demo-note">
               {selection ? "No es un pedido ni una reserva; no se realizará ningún cobro." : "Compra simulada. No se realizará ningún cobro."}
+              {testSelection && " La compra TEST es independiente de esta selección. Consulte la ficha del producto para conocer su habilitación."}
             </p>
             {selection && <section id="resumen-seleccion" className="thermal-result" aria-label="Resumen de selección">
               <ThermalReceipt mode="selection" items={cart.flatMap(item => {

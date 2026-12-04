@@ -5,6 +5,8 @@ infra/.env
 .env
 .env.local
 .env.*.local
+infra/production/.env.pasarela
+infra/production/.env.pasarela.*
 node_modules/
 .next/
 .medusa/
