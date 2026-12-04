@@ -686,6 +686,11 @@
 }
 .product-first.is-enhanced .journey-stage { min-height: 0; top: var(--journey-inset, 88px); height: calc(100svh - var(--journey-inset, 88px)); }
 .product-first.is-enhanced .journey-copy { min-height: 0; }
+/* Fit the packing scene below the chapter navigation on short laptop screens. */
+@media (min-width: 761px) and (601px <= height <= 820px) {
+  .product-first[data-phase="3"] .journey-visual { height: clamp(280px, calc(100svh - 320px), 510px); }
+  .campaign-theme .product-first[data-phase="3"] .journey-chapters { height: 146px; min-height: 146px; }
+}
 .product-delivery { display: flex; gap: 30px; align-items: center; padding-block: 24px; }
 .product-delivery .delivery-box { margin: 0; flex: 1; }
 @media (max-width: 760px) {

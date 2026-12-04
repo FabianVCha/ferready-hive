@@ -13,6 +13,7 @@ if (checkoutTestEnabled) assertSandboxDatabase()
 module.exports = defineConfig({
   modules: [
     { resolve: "./src/modules/selection-cart" },
+    { resolve: "./src/modules/order-intake" },
     ...(checkoutTestEnabled ? [
       { resolve: "./src/modules/checkout-test" },
       { resolve: "@medusajs/medusa/payment", options: { providers: [

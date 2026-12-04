@@ -115,6 +115,7 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      STOREFRONT_ORIGIN: ${CATALOG_ASSET_ORIGIN:?set CATALOG_ASSET_ORIGIN in the env file}
       MEDUSA_BACKEND_URL: http://backend:9000
       MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
       CHECKOUT_TEST_ENABLED: ${CHECKOUT_TEST_ENABLED:-0}

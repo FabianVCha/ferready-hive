@@ -247,6 +247,11 @@ Si el lote deja de cumplir o Medusa no está disponible, las fichas siguen siend
 informativas. Las líneas guardadas se conservan y pueden eliminarse cuando el
 carrito está disponible.
 
+El storefront usa `STOREFRONT_ORIGIN` para validar las escrituras del carrito.
+Compose lo toma de `CATALOG_ASSET_ORIGIN`: debe ser el origen HTTPS público,
+sin ruta ni barra final. El storefront no usa las cabeceras del túnel para
+decidir qué origen autorizar.
+
 Esta operación no publica productos, habilita la compra ni expone el precio
 provisional en la tienda. Tampoco copia las imágenes al VPS. La manguera sin SKU
 y las demás referencias del catálogo histórico quedan fuera.
