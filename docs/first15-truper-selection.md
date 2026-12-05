@@ -8,9 +8,11 @@ it has no invented SKU, brand, image, price, or product route.
 `data/approved/catalog.json` remains the historical 45-reference dataset.
 This selection does not delete, publish, import, or update Medusa records.
 Prices and availability remain unconfirmed; online purchase stays disabled.
-Adding these references to the persisted quotation selection is also disabled
-until the backend has been explicitly synchronized. Existing saved selections
-are not deleted.
+Each reference can be added to the saved quotation selection only while its
+Medusa draft, approval marker, SKU, and provisional price meet the selection
+policy. Repricing or publishing one reference disables selection for that
+reference only; it does not enable checkout or block the other references.
+Existing saved selections are not deleted.
 
 ## Source and media
 
