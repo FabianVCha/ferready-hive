@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { cartMatchesQuoteSnapshot } from "../lib/cart-quote.ts";
-import { parsePilotQuantity } from "../lib/commerce-pilot.ts";
+import { parsePendingPilotAttempt, parsePilotQuantity } from "../lib/commerce-pilot.ts";
 
 const source = await readFile(new URL("../lib/cart-quote.server.ts", import.meta.url), "utf8");
 // The application enforces `server-only` in the Next build. Isolate its transport for Node tests.
@@ -198,4 +198,11 @@ test("pilot creates bind expected money to the same confirmation across retries 
   assert.notEqual(seen[0].key, seen[3].key);
   assert.notEqual(seen[0].key, seen[4].key);
   assert.deepEqual(seen[4].body, selection.request);
+});
+
+test("browser recovery restores only an original opaque confirmation and quantity", () => {
+  const original = { quantity: 20, revision: "f".repeat(64), manual: true };
+  assert.deepEqual(parsePendingPilotAttempt(JSON.stringify({ ...original, price: 1, cartId: "test" })), original);
+  for (const invalid of [null, "{broken", JSON.stringify({ quantity: 101, revision: original.revision }),
+    JSON.stringify({ ...original, revision: "not-a-revision" })]) assert.equal(parsePendingPilotAttempt(invalid), null);
 });

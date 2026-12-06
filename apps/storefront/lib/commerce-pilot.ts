@@ -14,3 +14,16 @@ export type PilotCartReply = {
   reconfirm?: true;
   recovery?: "manual";
 };
+
+export type PendingPilotAttempt = { quantity: number; revision: string; manual?: true };
+
+export function parsePendingPilotAttempt(raw: string | null): PendingPilotAttempt | null {
+  try {
+    const attempt = JSON.parse(raw ?? "null") as Partial<PendingPilotAttempt> | null;
+    if (attempt && typeof attempt.quantity === "number" && parsePilotQuantity(String(attempt.quantity))
+      && typeof attempt.revision === "string" && /^[a-f0-9]{64}$/.test(attempt.revision)) {
+      return { quantity: attempt.quantity, revision: attempt.revision, ...(attempt.manual === true ? { manual: true } : {}) };
+    }
+  } catch { /* Treat invalid browser state as an empty attempt. */ }
+  return null;
+}

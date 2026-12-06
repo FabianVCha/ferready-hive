@@ -36,6 +36,17 @@ the owned cart on return. Losing the guest cookies loses access to that cart.
 The draft-only first-15 policy for adding to saved selections remains separate
 from Medusa's eligibility for a commercial quote.
 
+### Direct product pilot
+
+To verify the independent product-to-cart path locally, set
+`FERREADY_COMMERCE_PILOT_SLUG=104412-a12-rot-1` in addition to the settings above.
+Use the disposable Medusa fixture's settings and set `STOREFRONT_ORIGIN` to the
+exact loopback storefront origin. The direct path starts at
+`/p/104412-a12-rot-1` and opens `/carrito/comercial` after preparation. It does
+not depend on the selection API or share its cart. It shows a price only for
+the quantity Medusa verified, then compares the current price before preparing
+the cart. The other approved PDPs retain their existing behavior.
+
 ## Source and media
 
 - `first15-truper-provenance.json` records original filenames, source SHA-256
