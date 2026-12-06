@@ -6,6 +6,28 @@ An API Route is created in a TypeScript or JavaScript file under the `/src/api` 
 
 > Learn more about API Routes in [this documentation](https://docs.medusajs.com/learn/fundamentals/api-routes)
 
+## Commercial quote
+
+`POST /store/commerce/quote` checks approved merchandise prices and sellable
+stock in the channel of the `x-publishable-api-key`. Send a Colombian COP
+region and 1–20 distinct variants or approved references:
+
+```json
+{"region_id":"reg_EXAMPLE","items":[{"reference":"104412","quantity":2}]}
+```
+
+Use `variant_id` or `reference` for the entire request, with whole quantities
+from 1 to 100. A successful response includes the region, sales channel,
+currency, and merchandise total; each line includes variant, quantity, unit
+and line amounts and tax inclusion. Reference requests also return
+`reference`. Amounts are in hundredths of COP.
+
+Unavailable references, prices, or stock return `409`. Responses are not
+cached. A quote does not reserve stock, create a cart, charge payment, or
+accept an order.
+
+## Creating routes
+
 For example, to create a `GET` API Route at `/store/hello-world`, create the file `src/api/store/hello-world/route.ts` with the following content:
 
 ```ts
