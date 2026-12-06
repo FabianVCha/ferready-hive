@@ -6,7 +6,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 case "${1:-}" in
   "") suite=order-intake; database=order_intake_test; pull=missing; port="${ORDER_TEST_PORT:-}" ;;
   --commerce-quote) suite=commerce-quote; database=commerce_quote_test; pull=never; port="" ;;
-  *) echo "Usage: $0 [--commerce-quote]" >&2; exit 2 ;;
+  --commerce-pilot|--commerce-pilot-check) suite=commerce-pilot; database=commerce_pilot_test; pull=never; port="" ;;
+  *) echo "Usage: $0 [--commerce-quote|--commerce-pilot|--commerce-pilot-check]" >&2; exit 2 ;;
 esac
 LOGS="$(mktemp -d "${TMPDIR:-/tmp}/$suite.XXXXXXXX")"
 DB=""
@@ -41,7 +42,7 @@ port="${port:-$(node -e '
 export DATABASE_URL="postgres://test:$password@127.0.0.1:$db_port/$database"
 export NODE_ENV=development MEDUSA_DISABLE_TELEMETRY=true
 unset REDIS_URL
-if [ "$suite" = commerce-quote ]; then
+if [ "$suite" = commerce-quote ] || [ "$suite" = commerce-pilot ]; then
   export CHECKOUT_TEST_ENABLED=0 ORDER_INTAKE_INTEGRATIONS=""
 fi
 export STORE_CORS="http://127.0.0.1:$port" ADMIN_CORS="http://127.0.0.1:$port" AUTH_CORS="http://127.0.0.1:$port"
@@ -66,12 +67,45 @@ start_server() {
 }
 
 run migrate "${medusa[@]}" db:migrate
-if [ "$suite" = commerce-quote ]; then
+if [ "$suite" = commerce-quote ] || [ "$suite" = commerce-pilot ]; then
   run fixtures "${medusa[@]}" exec ./src/scripts/commerce-quote-test-fixtures.ts
   COMMERCE_QUOTE_FIXTURES="$(sed -n 's/^COMMERCE_QUOTE_FIXTURES=//p' "$LOGS/fixtures.log" | tail -1)"
   test -n "$COMMERCE_QUOTE_FIXTURES"
   export COMMERCE_QUOTE_FIXTURES
   start_server
+  if [ "$suite" = commerce-pilot ]; then
+    export COMMERCE_PILOT_BACKEND_URL="$ORDER_TEST_URL"
+    config="$LOGS/commerce-pilot.json"
+    node -e '
+      const fixture = JSON.parse(process.env.COMMERCE_QUOTE_FIXTURES);
+      const { key, ...data } = fixture;
+      const frontendEnv = {
+        MEDUSA_BACKEND_URL: process.env.COMMERCE_PILOT_BACKEND_URL,
+        MEDUSA_PUBLISHABLE_KEY: key,
+        FERREADY_COMMERCE_QUOTE_ENABLED: "1",
+        FERREADY_COMMERCE_PILOT_SLUG: fixture.slug,
+        FERREADY_COMMERCE_REGION_ID: fixture.region_id,
+        FERREADY_COMMERCE_SALES_CHANNEL_ID: fixture.sales_channel_id,
+        FERREADY_DEMO: "0",
+        CHECKOUT_TEST_ENABLED: "0",
+      };
+      console.log(JSON.stringify({ fixture: data, frontendEnv }, null, 2));
+    ' >"$config"
+    echo "COMMERCE_PILOT_CONFIG=$config"
+    if [ "$1" = "--commerce-pilot" ]; then
+      wait "$SERVER_PID"
+    else
+      export COMMERCE_PILOT_CONFIG="$config" COMMERCE_QUOTE_DB_CONTAINER="$DB"
+      export COMMERCE_PILOT_RECOVERY_STATE="$LOGS/cart-recovery.json"
+      node --test "$ROOT/tests/integration/commerce-pilot.test.mjs"
+      kill "$SERVER_PID"
+      wait "$SERVER_PID" || true
+      SERVER_PID=""
+      start_server
+      COMMERCE_PILOT_RESTARTED=1 node --test "$ROOT/tests/integration/commerce-pilot.test.mjs"
+    fi
+    exit
+  fi
   COMMERCE_QUOTE_TEST_URL="$ORDER_TEST_URL" COMMERCE_QUOTE_DB_CONTAINER="$DB" \
     node --test "$ROOT/tests/integration/commerce-quote.test.mjs"
   exit

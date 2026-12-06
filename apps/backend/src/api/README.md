@@ -54,6 +54,44 @@ locally, run `bash scripts/run-order-intake-tests.sh --commerce-quote`.
 This runs HTTP checks against a fresh loopback-only database and stops it on
 exit. It does not use the configured deployment database.
 
+### Disposable Bogotá pilot
+
+From the repository root with backend dependencies installed:
+
+```bash
+env -i HOME="$HOME" PATH="$PATH" TMPDIR=/tmp/opencode \
+  bash scripts/run-order-intake-tests.sh --commerce-pilot
+```
+
+The runner publishes only the test copy of `104412`, with 20 units in the
+Bogotá test channel, and leaves the other 13 references as selection-only
+drafts. It starts without carts or selections. The printed
+`COMMERCE_PILOT_CONFIG` file contains the fixture details and `frontendEnv`
+for the disposable storefront. Database and signing credentials stay in
+the harness.
+
+Once the storefront pilot slice is present, run this from `apps/storefront`
+with the printed configuration path:
+
+```bash
+env -i HOME="$HOME" PATH="$PATH" NEXT_TELEMETRY_DISABLED=1 \
+  STOREFRONT_ORIGIN=http://127.0.0.1:8000 \
+  node - /tmp/opencode/commerce-pilot.XXXXXXXX/commerce-pilot.json <<'NODE'
+const { readFileSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const { frontendEnv } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const result = spawnSync("npm", ["run", "dev", "--", "--hostname", "127.0.0.1"], {
+  env: { ...process.env, ...frontendEnv },
+  stdio: "inherit",
+});
+process.exitCode = result.status ?? 1;
+NODE
+```
+
+Open `http://127.0.0.1:8000/p/104412-a12-rot-1` in a fresh browser context.
+Use `--commerce-pilot-check` instead to run the backend HTTP and restart
+checks and stop the database automatically.
+
 ## Creating routes
 
 For example, to create a `GET` API Route at `/store/hello-world`, create the file `src/api/store/hello-world/route.ts` with the following content:
