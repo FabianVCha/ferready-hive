@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { cartMatchesQuoteSnapshot } from "../lib/cart-quote.ts";
+import { parsePilotQuantity } from "../lib/commerce-pilot.ts";
 
 const source = await readFile(new URL("../lib/cart-quote.server.ts", import.meta.url), "utf8");
 // The application enforces `server-only` in the Next build. Isolate its transport for Node tests.
@@ -137,6 +138,20 @@ test("owned cart reads require exact ID, owned token, ordered references and cur
   assert.equal((await read(Response.json({ error: { code: "cart_changed" } }, { status: 409 }))).state, "changed");
   assert.equal((await read(Response.json({ error: { code: "cart_not_found" } }, { status: 404 }))).state, "unavailable");
 });
+
+test("pilot sends quantity 21 for an authoritative stock check, while the saved selection cap remains twenty", async () => {
+  assert.deepEqual(["1", "20", "21", "100"].map(parsePilotQuantity), [1, 20, 21, 100]);
+  assert.ok([null, "", "00", "01", "101", "1.5", "1e1", "-1"].every(value => parsePilotQuantity(value) === null));
+  const selection = prepareCartQuote(config, [{ ...cart[0], quantity: 21 }], references);
+  const result = await quotePreparedCart(config, selection, {
+    fetcher: async (_url, options) => {
+      assert.deepEqual(JSON.parse(options.body).items, [{ reference: "104412", quantity: 21 }]);
+      return Response.json({ error: { code: "stock_unavailable" } }, { status: 409 });
+    },
+  });
+  assert.deepEqual(result, { status: "line_unavailable", slug: "approved-tool", issue: "stock_unavailable" });
+});
+
 test("confirmation revision binds the guest, selection, prices and tax treatment", () => {
   const owner = "a".repeat(64);
   const selection = prepareCartQuote(config, cart, references).revision;
