@@ -6,6 +6,49 @@ An API Route is created in a TypeScript or JavaScript file under the `/src/api` 
 
 > Learn more about API Routes in [this documentation](https://docs.medusajs.com/learn/fundamentals/api-routes)
 
+## Commercial quote
+
+`POST /store/commerce/quote` checks approved merchandise prices and sellable
+stock in the channel of the `x-publishable-api-key`. Send a Colombian COP
+region and 1–20 distinct variants or approved references:
+
+```json
+{"region_id":"reg_EXAMPLE","items":[{"reference":"104412","quantity":2}]}
+```
+
+Use `variant_id` or `reference` for the entire request, with whole quantities
+from 1 to 100. A successful response includes the region, sales channel,
+currency, and merchandise total; each line includes variant, quantity, unit
+and line amounts and tax inclusion. Reference requests also return
+`reference`. Amounts are in hundredths of COP.
+
+Unavailable references, prices, or stock return `409`. Responses are not
+cached. A quote does not reserve stock, create a cart, charge payment, or
+accept an order.
+
+## Commercial guest cart
+
+`POST /store/commerce/carts` accepts the reference-mode quote request. Pass the
+same channel-scoped publishable key, a server-side `x-commerce-guest-token`
+(32 random bytes encoded as 64 lowercase hex characters), and a stable
+`Idempotency-Key` (8–128 ASCII letters, digits, underscores, or hyphens).
+A successful response contains the quote and an opaque `cart_id`.
+
+An optional `expected_quote` contains `items_amount_minor` and `items` with
+`reference`, `quantity`, `unit_amount_minor`, and `is_tax_inclusive`. Use the
+server quote values in COP hundredths. A mismatch returns `409 quote_changed`.
+Reconfirm a new quote before using a new key; retries for one confirmation
+must reuse its key and unchanged input.
+
+`GET /store/commerce/carts/{cart_id}` requires the same token and channel.
+It revalidates the cart, and returns `404` for another guest.
+`cart_unresolved` means no completed native write could be verified. Retry the
+same key, not a new one. `cart_reconciliation_required` requires operator
+review of the access record and native cart evidence. A cart does not reserve
+inventory, start checkout, or accept payment.
+
+## Creating routes
+
 For example, to create a `GET` API Route at `/store/hello-world`, create the file `src/api/store/hello-world/route.ts` with the following content:
 
 ```ts

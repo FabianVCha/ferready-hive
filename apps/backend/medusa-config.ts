@@ -14,6 +14,7 @@ module.exports = defineConfig({
   modules: [
     { resolve: "./src/modules/selection-cart" },
     { resolve: "./src/modules/order-intake" },
+    { resolve: "./src/modules/commerce-cart" },
     ...(checkoutTestEnabled ? [
       { resolve: "./src/modules/checkout-test" },
       { resolve: "@medusajs/medusa/payment", options: { providers: [
