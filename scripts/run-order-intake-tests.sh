@@ -3,15 +3,22 @@
 set -euo pipefail
 umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOGS="$(mktemp -d "${TMPDIR:-/tmp}/order-intake.XXXXXXXX")"
-DB="order-intake-test-$(basename "$LOGS" | cut -d. -f2)"
+case "${1:-}" in
+  "") suite=order-intake; database=order_intake_test; pull=missing; port="${ORDER_TEST_PORT:-}" ;;
+  --commerce-quote) suite=commerce-quote; database=commerce_quote_test; pull=never; port="" ;;
+  *) echo "Usage: $0 [--commerce-quote]" >&2; exit 2 ;;
+esac
+LOGS="$(mktemp -d "${TMPDIR:-/tmp}/$suite.XXXXXXXX")"
+DB=""
 SERVER_PID=""
 cleanup() {
   if [ -n "$SERVER_PID" ]; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
-  docker rm -f "$DB" >/dev/null 2>&1 || true
+  if [ -n "$DB" ]; then
+    docker rm -f "$DB" >/dev/null 2>&1 || true
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -19,34 +26,62 @@ secret() { node -e 'console.log(require("node:crypto").randomBytes(32).toString(
 
 echo "Test logs: $LOGS"
 password="$(secret)"
-docker run --rm -d --name "$DB" -p 127.0.0.1::5432 \
+DB="$(docker run --pull="$pull" --rm -d --name "$suite-test-$(basename "$LOGS" | cut -d. -f2)" -p 127.0.0.1::5432 \
   -e POSTGRES_USER=test -e POSTGRES_PASSWORD="$password" \
-  -e POSTGRES_DB=order_intake_test postgres:16-alpine >/dev/null
+  -e POSTGRES_DB="$database" postgres:16-alpine)"
 for _ in $(seq 1 30); do
-  docker exec "$DB" pg_isready -h 127.0.0.1 -U test -d order_intake_test >/dev/null 2>&1 && break
+  docker exec "$DB" pg_isready -h 127.0.0.1 -U test -d "$database" >/dev/null 2>&1 && break
   sleep 1
 done
 db_port="$(docker port "$DB" 5432/tcp | cut -d: -f2)"
-port="${ORDER_TEST_PORT:-$(node -e '
+port="${port:-$(node -e '
   const server = require("node:net").createServer();
   server.listen(0, "127.0.0.1", () => { console.log(server.address().port); server.close(); });
 ')}"
-export DATABASE_URL="postgres://test:$password@127.0.0.1:$db_port/order_intake_test"
+export DATABASE_URL="postgres://test:$password@127.0.0.1:$db_port/$database"
 export NODE_ENV=development MEDUSA_DISABLE_TELEMETRY=true
 unset REDIS_URL
+if [ "$suite" = commerce-quote ]; then
+  export CHECKOUT_TEST_ENABLED=0 ORDER_INTAKE_INTEGRATIONS=""
+fi
 export STORE_CORS="http://127.0.0.1:$port" ADMIN_CORS="http://127.0.0.1:$port" AUTH_CORS="http://127.0.0.1:$port"
 JWT_SECRET="$(secret)"
 COOKIE_SECRET="$(secret)"
-ORDER_TEST_PASSWORD="$(secret)"
-ORDER_TEST_SECRET_A="$(secret)"
-ORDER_TEST_SECRET_B="$(secret)"
-export JWT_SECRET COOKIE_SECRET ORDER_TEST_PASSWORD ORDER_TEST_SECRET_A ORDER_TEST_SECRET_B
-export ORDER_INTAKE_PROJECT_ID=ferready-hive
+export JWT_SECRET COOKIE_SECRET
 
 cd "$ROOT/apps/backend"
 medusa=("$PWD/node_modules/.bin/medusa")
 run() { local name="$1"; shift; "$@" >"$LOGS/$name.log" 2>&1 || { tail -30 "$LOGS/$name.log"; exit 1; }; }
+export ORDER_TEST_URL="http://127.0.0.1:$port"
+start_server() {
+  "${medusa[@]}" start --host 127.0.0.1 -p "$port" >"$LOGS/server.log" 2>&1 &
+  SERVER_PID=$!
+  for _ in $(seq 1 60); do
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    curl -fsS "$ORDER_TEST_URL/health" >/dev/null 2>&1 && return
+    sleep 1
+  done
+  tail -30 "$LOGS/server.log"
+  exit 1
+}
+
 run migrate "${medusa[@]}" db:migrate
+if [ "$suite" = commerce-quote ]; then
+  run fixtures "${medusa[@]}" exec ./src/scripts/commerce-quote-test-fixtures.ts
+  COMMERCE_QUOTE_FIXTURES="$(sed -n 's/^COMMERCE_QUOTE_FIXTURES=//p' "$LOGS/fixtures.log" | tail -1)"
+  test -n "$COMMERCE_QUOTE_FIXTURES"
+  export COMMERCE_QUOTE_FIXTURES
+  start_server
+  COMMERCE_QUOTE_TEST_URL="$ORDER_TEST_URL" COMMERCE_QUOTE_DB_CONTAINER="$DB" \
+    node --test "$ROOT/tests/integration/commerce-quote.test.mjs"
+  exit
+fi
+
+ORDER_TEST_PASSWORD="$(secret)"
+ORDER_TEST_SECRET_A="$(secret)"
+ORDER_TEST_SECRET_B="$(secret)"
+export ORDER_TEST_PASSWORD ORDER_TEST_SECRET_A ORDER_TEST_SECRET_B
+export ORDER_INTAKE_PROJECT_ID=ferready-hive
 for role in operator reader other ungranted; do
   run "user-$role" "${medusa[@]}" user -e "$role@example.test" -p "$ORDER_TEST_PASSWORD"
 done
@@ -82,18 +117,6 @@ END;
 $$;
 SQL
 
-export ORDER_TEST_URL="http://127.0.0.1:$port"
-start_server() {
-  "${medusa[@]}" start --host 127.0.0.1 -p "$port" >"$LOGS/server.log" 2>&1 &
-  SERVER_PID=$!
-  for _ in $(seq 1 60); do
-    kill -0 "$SERVER_PID" 2>/dev/null || break
-    curl -fsS "$ORDER_TEST_URL/health" >/dev/null 2>&1 && return
-    sleep 1
-  done
-  tail -30 "$LOGS/server.log"
-  exit 1
-}
 start_server
 node --test "$ROOT/tests/integration/order-intake.test.mjs"
 

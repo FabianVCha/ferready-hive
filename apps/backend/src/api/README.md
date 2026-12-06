@@ -47,6 +47,13 @@ same key, not a new one. `cart_reconciliation_required` requires operator
 review of the access record and native cart evidence. A cart does not reserve
 inventory, start checkout, or accept payment.
 
+### Disposable quote and cart verification
+
+With backend dependencies installed and `postgres:16-alpine` available
+locally, run `bash scripts/run-order-intake-tests.sh --commerce-quote`.
+This runs HTTP checks against a fresh loopback-only database and stops it on
+exit. It does not use the configured deployment database.
+
 ## Creating routes
 
 For example, to create a `GET` API Route at `/store/hello-world`, create the file `src/api/store/hello-world/route.ts` with the following content:
