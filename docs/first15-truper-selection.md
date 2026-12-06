@@ -47,6 +47,25 @@ not depend on the selection API or share its cart. It shows a price only for
 the quantity Medusa verified, then compares the current price before preparing
 the cart. The other approved PDPs retain their existing behavior.
 
+#### Browser verification
+
+Start the disposable fixture as described in the
+[backend pilot instructions](../apps/backend/src/api/README.md). Run `npm run
+build` in `apps/storefront`, then use the documented storefront environment
+with `npm run start -- --hostname 127.0.0.1` so the probe can check `Secure`
+cookies. With Playwright and Chromium available, run this from
+`apps/storefront`, using the `unitAmountMinor` value from the fixture:
+
+```bash
+STOREFRONT_URL=http://127.0.0.1:8000 \
+  PILOT_FIXTURE_UNIT_AMOUNT_MINOR=27000000 \
+  node tests/browser-commerce-pilot.probe.cjs
+```
+
+Set `PLAYWRIGHT_MODULE` if Playwright is installed separately. To also verify
+repricing, set `PILOT_FIXTURE_DB_CONTAINER` to the full ID of this run's
+disposable PostgreSQL container; the probe changes the test product's price.
+
 ## Source and media
 
 - `first15-truper-provenance.json` records original filenames, source SHA-256
