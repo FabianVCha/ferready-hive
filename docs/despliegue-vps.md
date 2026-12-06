@@ -196,6 +196,32 @@ equipo:
 rsync -a ~/ferready-media-backup/products/ root@31.220.96.107:/opt/ferready/media/
 ```
 
+## Piloto del carrito comercial
+
+El piloto permanece apagado por defecto. Solo prepara un carrito; no reserva
+inventario, cobra ni crea pedidos. Habilítalo únicamente tras aprobar la
+publicación de la referencia piloto y verificar su precio, canal e inventario.
+
+El workflow **Deploy to VPS** toma estas variables del archivo base privado
+`infra/production/.env` del servidor. No las guardes en el repositorio ni en el
+archivo generado `.env.pasarela`, que solo configura pagos de prueba.
+
+| Variable | Valor para el piloto |
+| --- | --- |
+| `FERREADY_COMMERCE_QUOTE_ENABLED` | `1` para habilitar la cotización comercial; por defecto, `0`. |
+| `FERREADY_COMMERCE_PILOT_SLUG` | `104412-a12-rot-1` para habilitar la entrada desde esa ficha. |
+| `FERREADY_COMMERCE_REGION_ID` | ID de la región comercial de Colombia en COP, no la de pruebas. |
+| `FERREADY_COMMERCE_SALES_CHANNEL_ID` | ID del canal comercial al que están asociados el producto y la bodega. |
+| `MEDUSA_PUBLISHABLE_KEY` | Clave publicable de Medusa vinculada únicamente al canal anterior. |
+
+Con los cambios del piloto integrados, ejecuta **Deploy to VPS** desde `main`.
+Verifica que la ficha muestre el precio validado por Medusa y que el carrito
+comercial no ofrezca pagar. Para deshabilitar la ficha, elimina
+`FERREADY_COMMERCE_PILOT_SLUG`; para deshabilitar también la cotización
+comercial, cambia `FERREADY_COMMERCE_QUOTE_ENABLED` a `0`. Vuelve a ejecutar el
+workflow para aplicar el cambio. Ninguna de estas operaciones modifica los
+datos del catálogo.
+
 ## Operación
 
 - Estado: `$DC ps`
