@@ -216,3 +216,8 @@ body:has(.neutral-template) { background: #fff; }
   .neutral-template .aligned-primary-navigation { padding-inline: var(--pad); }
   .neutral-template .catalog-category-navigation { justify-content: flex-start; }
 }
+
+.neutral-template .cart-quote-availability { margin-block-start: 6px; color: var(--navy); }
+.neutral-template .cart-quote-refresh { min-height: 44px; justify-content: flex-start; margin-block-end: 8px; }
+.neutral-template .cart-quote-refresh[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.neutral-template .cart-guest-status:empty { margin: 0; }

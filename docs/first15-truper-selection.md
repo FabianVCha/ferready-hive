@@ -7,12 +7,34 @@ it has no invented SKU, brand, image, price, or product route.
 
 `data/approved/catalog.json` remains the historical 45-reference dataset.
 This selection does not delete, publish, import, or update Medusa records.
-Prices and availability remain unconfirmed; online purchase stays disabled.
-Each reference can be added to the saved quotation selection only while its
-Medusa draft, approval marker, SKU, and provisional price meet the selection
-policy. Repricing or publishing one reference disables selection for that
-reference only; it does not enable checkout or block the other references.
-Existing saved selections are not deleted.
+Prices and availability remain unconfirmed by default; online purchase stays disabled.
+Adding these references to the persisted quotation selection is also disabled
+until the backend has been explicitly synchronized. Existing saved selections
+are not deleted.
+
+## Optional cart quote
+
+Enable the storefront quote with server-side settings only:
+
+| Setting | Value |
+| --- | --- |
+| `FERREADY_COMMERCE_QUOTE_ENABLED` | `1` |
+| `FERREADY_COMMERCE_REGION_ID` | The Medusa region serving Colombia in COP |
+| `FERREADY_COMMERCE_SALES_CHANNEL_ID` | The single expected sales channel |
+| `MEDUSA_PUBLISHABLE_KEY` | The key scoped to that channel |
+| `MEDUSA_BACKEND_URL` | The explicit Medusa origin, with no URL path |
+
+The storefront reads the saved selection through its existing guest cookie,
+maps approved slugs to references, and calls `POST /store/commerce/quote`
+server-to-server. Only an exact, complete quote is shown for the current
+selection. Prices and validated quantities are a merchandise snapshot; there
+is no stock reservation, shipping quote, final payable total or payment link.
+From a current quote the shopper can prepare a native guest cart. The
+storefront re-reads the saved selection before creation, uses the same
+idempotency key for an unchanged selection in that browser, and revalidates
+the owned cart on return. Losing the guest cookies loses access to that cart.
+The draft-only first-15 policy for adding to saved selections remains separate
+from Medusa's eligibility for a commercial quote.
 
 ## Source and media
 
