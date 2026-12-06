@@ -26,6 +26,27 @@ Unavailable references, prices, or stock return `409`. Responses are not
 cached. A quote does not reserve stock, create a cart, charge payment, or
 accept an order.
 
+## Commercial guest cart
+
+`POST /store/commerce/carts` accepts the reference-mode quote request. Pass the
+same channel-scoped publishable key, a server-side `x-commerce-guest-token`
+(32 random bytes encoded as 64 lowercase hex characters), and a stable
+`Idempotency-Key` (8–128 ASCII letters, digits, underscores, or hyphens).
+A successful response contains the quote and an opaque `cart_id`.
+
+An optional `expected_quote` contains `items_amount_minor` and `items` with
+`reference`, `quantity`, `unit_amount_minor`, and `is_tax_inclusive`. Use the
+server quote values in COP hundredths. A mismatch returns `409 quote_changed`.
+Reconfirm a new quote before using a new key; retries for one confirmation
+must reuse its key and unchanged input.
+
+`GET /store/commerce/carts/{cart_id}` requires the same token and channel.
+It revalidates the cart, and returns `404` for another guest.
+`cart_unresolved` means no completed native write could be verified. Retry the
+same key, not a new one. `cart_reconciliation_required` requires operator
+review of the access record and native cart evidence. A cart does not reserve
+inventory, start checkout, or accept payment.
+
 ## Creating routes
 
 For example, to create a `GET` API Route at `/store/hello-world`, create the file `src/api/store/hello-world/route.ts` with the following content:
