@@ -70,11 +70,18 @@ test("bounds upstream body and time; conflicts correlate only to an approved ref
     new Response("not-json"),
     Response.json({ error: { code: "stock_unavailable", reference: "99999" } }, { status: 409 }),
   ]) assert.deepEqual(await quoteSavedCart(config, cart, references, { fetcher: async () => response }), { status: "unavailable" });
-  const timeout = await quoteSavedCart(config, cart, references, {
-    signal: AbortSignal.timeout(20),
-    fetcher: async () => new Response(new ReadableStream({ start() {} })),
-  });
-  assert.deepEqual(timeout, { status: "unavailable" });
+  const controller = new AbortController();
+  // A referenced timer keeps Node 22's test process alive while the stream is idle.
+  const timer = setTimeout(() => controller.abort(), 20);
+  try {
+    const timeout = await quoteSavedCart(config, cart, references, {
+      signal: controller.signal,
+      fetcher: async () => new Response(new ReadableStream({ start() {} })),
+    });
+    assert.deepEqual(timeout, { status: "unavailable" });
+  } finally {
+    clearTimeout(timer);
+  }
   const conflict = await quoteSavedCart(config, cart, references, {
     fetcher: async () => Response.json({ error: { code: "stock_unavailable", reference: "104412" } }, { status: 409 }),
   });
