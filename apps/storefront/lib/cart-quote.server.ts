@@ -1,8 +1,8 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { normalizeCommerceQuote, quoteReferencePattern } from "./commerce-quote.ts";
-import type { CartQuote, QuoteCartLine } from "./cart-quote";
+import type { CartQuote, GuestCartState, QuoteCartLine } from "./cart-quote";
 
 export function cartQuoteConfig(env = process.env) {
   const { FERREADY_COMMERCE_REGION_ID: regionId, FERREADY_COMMERCE_SALES_CHANNEL_ID: salesChannelId,
@@ -80,6 +80,13 @@ export function prepareCartQuote(
 type PreparedCartQuote = NonNullable<ReturnType<typeof prepareCartQuote>>;
 const unavailable = { status: "unavailable" } as const;
 
+/** The shopper must re-confirm if either the selection or the quoted money changes. */
+export function quotePriceRevision(owner: string, selection: string, quote: Extract<CartQuote, { status: "quoted" }>) {
+  return createHmac("sha256", Buffer.from(owner, "hex"))
+    .update(JSON.stringify({ selection, items: quote.items, itemsAmountMinor: quote.itemsAmountMinor }))
+    .digest("hex");
+}
+
 function interpretCartQuote(config: QuoteConfig, selection: PreparedCartQuote, status: number, body: unknown): CartQuote {
   const quote = normalizeCommerceQuote(selection.request, config.salesChannelId, status, body);
   if (quote.status === "quoted") {
@@ -134,4 +141,85 @@ export async function quotePreparedCart(
     // The selection stays usable when the commercial service cannot return a valid quote.
   }
   return unavailable;
+}
+
+// Derive a separate guest credential from the established HttpOnly selection
+// cookie so recovery works even if the first create response never arrives.
+const guestToken = (owner: string) => createHmac("sha256", Buffer.from(owner, "hex"))
+  .update("ferready:commerce-guest:v1").digest("hex");
+export const ownedCartIdPattern = /^gc_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+
+export async function nativeGuestCart(
+  config: QuoteConfig,
+  selection: PreparedCartQuote,
+  owner: string,
+  operation: { mode: "create"; confirmedQuote?: Extract<CartQuote, { status: "quoted" }> } | { mode: "read"; cartId: string },
+  { fetcher = fetch, signal = AbortSignal.timeout(6_000) }: { fetcher?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<{ state: GuestCartState; cartId?: string; quote?: CartQuote; conflict?: "quote_changed" | "recovery_required" }> {
+  if (!/^[a-f0-9]{64}$/.test(owner)) return { state: "unavailable" };
+  const token = guestToken(owner);
+  const headers: Record<string, string> = {
+    "x-publishable-api-key": config.publishableKey, "x-commerce-guest-token": token,
+  };
+  let path = "/store/commerce/carts";
+  let body: string | undefined;
+  if (operation.mode === "create") {
+    headers["Content-Type"] = "application/json";
+    const quote = operation.confirmedQuote;
+    if (quote) {
+      if (quote.items.length !== selection.request.items.length || !selection.request.items.every(({ reference, quantity }, index) =>
+        quote.items[index].slug === selection.slugByReference.get(reference) && quote.items[index].quantity === quantity)) {
+        return { state: "unavailable" };
+      }
+      const confirmation = quotePriceRevision(owner, selection.revision, quote);
+      headers["Idempotency-Key"] = createHmac("sha256", token).update(`pilot-confirmed:${confirmation}`).digest("hex");
+      body = JSON.stringify({
+        ...selection.request,
+        expected_quote: {
+          items_amount_minor: quote.itemsAmountMinor,
+          items: selection.request.items.map(({ reference, quantity }, index) => ({
+            reference, quantity, unit_amount_minor: quote.items[index].unitAmountMinor, is_tax_inclusive: quote.items[index].taxInclusive,
+          })),
+        },
+      });
+    } else {
+      headers["Idempotency-Key"] = createHmac("sha256", token).update(selection.revision).digest("hex");
+      body = JSON.stringify(selection.request);
+    }
+  } else {
+    if (!ownedCartIdPattern.test(operation.cartId)) return { state: "unavailable" };
+    path += `/${operation.cartId}`;
+  }
+
+  try {
+    signal.throwIfAborted();
+    const response = await fetcher(config.origin + path, {
+      method: operation.mode === "create" ? "POST" : "GET", headers, body, signal,
+      cache: "no-store", redirect: "error",
+    });
+    if (response.status !== 200 && response.status !== 409) {
+      void response.body?.cancel().catch(() => {});
+      return { state: "unavailable" };
+    }
+    const data = await readBoundedCartJSON(response, signal) as { cart_id?: unknown; error?: { code?: unknown } } | null;
+    if (response.status === 409) {
+      const code = data?.error?.code;
+      if (code === "quote_changed") return { state: "changed", conflict: "quote_changed" };
+      if (code === "cart_reconciliation_required") return { state: "unavailable", conflict: "recovery_required" };
+      if (code === "cart_unresolved") return { state: "unresolved" };
+      if (code === "cart_changed" || code === "idempotency_conflict") return { state: "changed" };
+      const quote = interpretCartQuote(config, selection, response.status, data);
+      return { state: "unavailable", quote };
+    }
+    const id = data?.cart_id;
+    if (typeof id !== "string" || !ownedCartIdPattern.test(id)
+      || (operation.mode === "read" && operation.cartId !== id)) return { state: "unavailable" };
+    const quote = interpretCartQuote(config, selection, response.status, data);
+    if (quote.status === "quoted") return { state: "saved", cartId: id, quote };
+    return operation.mode === "create" && operation.confirmedQuote
+      ? { state: "unavailable", conflict: "recovery_required" }
+      : { state: "changed" };
+  } catch {
+    return { state: "unavailable" };
+  }
 }

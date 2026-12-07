@@ -12,6 +12,7 @@ import { RouteMotion } from "./route-motion";
 import { storefront } from "@/data/storefront.mjs";
 import type { CSSProperties } from "react";
 import { VisualCatalogProvider, type VisualCatalog } from "./catalog-context";
+import { storefrontCartPath } from "@/lib/commerce-pilot";
 
 export function Icon({ name, size = 22 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -27,6 +28,8 @@ export function Icon({ name, size = 22 }: { name: string; size?: number }) {
         <path d="M9 8V6a3 3 0 0 1 6 0v2" />
       </>
     ),
+    home: <path d="m3 10 9-7 9 7v10H3zM9 20v-7h6v7" />,
+    catalog: <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />,
     arrow: (
       <>
         <path d="M4 12h16m-6-6 6 6-6 6" />
@@ -112,8 +115,10 @@ function Brand({ dark = false, showMark = false }: { dark?: boolean; showMark?: 
   ) : <span className="template-wordmark">{storefront.brandName}</span>;
 }
 
-export function DemoShell({ children, informational = false, approvedCategories = [], visualCatalog }: { children: React.ReactNode; informational?: boolean; approvedCategories?: { handle: string; name: string }[]; visualCatalog?: VisualCatalog }) {
-  const testCatalog = visualCatalog?.products.some(product => product.testCheckout);
+export function DemoShell({ children, informational = false, approvedCategories = [], visualCatalog, pilotProductSlug }: {
+  children: React.ReactNode; informational?: boolean; approvedCategories?: { handle: string; name: string }[];
+  visualCatalog?: VisualCatalog; pilotProductSlug?: string;
+}) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -128,11 +133,12 @@ export function DemoShell({ children, informational = false, approvedCategories 
   const menuNav = useRef<HTMLElement>(null);
   const header = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!header.current) return;
-    const update = () => menuNav.current?.style.setProperty("--fr-header-height", `${header.current!.getBoundingClientRect().height}px`);
-    const observer = new ResizeObserver(update);
-    observer.observe(header.current);
-    update();
+    const element = header.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      menuNav.current?.style.setProperty("--fr-header-height", `${entry.target.getBoundingClientRect().height}px`);
+    });
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
   const cartRef = useRef(cart);
@@ -140,27 +146,36 @@ export function DemoShell({ children, informational = false, approvedCategories 
   useEffect(() => {
     if (!menu) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.key !== "Escape") return;
       setMenu(false);
       menuTrigger.current?.focus();
     };
-    const outside = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!menuNav.current?.contains(target) && !menuTrigger.current?.contains(target)) setMenu(false);
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !menuNav.current?.contains(event.target) && !menuTrigger.current?.contains(event.target)) {
+        setMenu(false);
+      }
     };
     document.addEventListener("keydown", escape);
     document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
     return () => {
       document.removeEventListener("keydown", escape);
       document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
     };
   }, [menu]);
   const path = usePathname();
+  const pilotRoute = Boolean(pilotProductSlug && path === `/p/${pilotProductSlug}`);
+  const testCatalog = !pilotRoute && visualCatalog?.products.some(product => product.testCheckout);
   const projectHome = informational && path === "/";
   const browsingCatalog = path === "/catalogo" || path.startsWith("/c/");
-  const error = cartError?.message ?? "";
+  const catalogCurrent = path === "/catalogo" ? "page" : browsingCatalog || path.startsWith("/p/") ? "location" : undefined;
+  const cartCurrent = path === storefrontCartPath ? "page" : path === "/checkout" ? "location" : undefined;
+  const cartCount = pilotProductSlug ? 0 : cart.reduce((total, product) => total + product.quantity, 0);
+  const error = pilotRoute ? "" : cartError?.message ?? "";
   useEffect(() => {
     if (informational) {
+      if (pilotRoute) return;
       const refresh = () => { void loadSelection(); };
       refresh();
       window.addEventListener("focus", refresh);
@@ -176,7 +191,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       /* Private mode may disable browser storage. */
     }
     setReady(true);
-  }, [informational]);
+  }, [informational, pilotRoute]);
   async function loadSelection() {
     if (saving.current || loading.current) return;
     loading.current = true;
@@ -275,56 +290,55 @@ export function DemoShell({ children, informational = false, approvedCategories 
           <Link href="/" className="fr-brand" aria-label={`${storefront.brandName}, inicio`}>
             <Brand showMark />
           </Link>
-          <form action="/catalogo" className="header-search" role="search">
-            <Icon name="search" size={20} />
+          <form action="/catalogo" className="header-search" role="search" aria-label="Catálogo">
             <input
               type="search"
               name="q"
-              placeholder="¿Qué estás buscando?"
+              placeholder="Nombre, código o modelo"
               aria-label="Buscar productos"
             />
-            <button type="submit" aria-label="Buscar">
-              <Icon name="arrow" size={19} />
+            <button type="submit">
+              <Icon name="search" size={18} /> Buscar
             </button>
           </form>
-          <div className="header-actions">
-            {<Link
-              href="/carrito"
-              className="cart-link"
-              aria-label={informational && error ? "Carrito no disponible" : `Carrito, ${cart.reduce((n, p) => n + p.quantity, 0)} productos`}
-            >
-              <Icon name="bag" />
-              <span className="cart-count">
-                {cart.reduce((n, p) => n + p.quantity, 0)}
-              </span>
-            </Link>}
+          <nav className="primary-navigation" aria-label="Navegación principal">
+            <Link href="/" aria-current={path === "/" ? "page" : undefined}><Icon name="home" size={18} /> Inicio</Link>
+            <Link href="/catalogo" aria-current={catalogCurrent}><Icon name="catalog" size={18} /> Catálogo</Link>
+            <Link href={storefrontCartPath} prefetch={pilotProductSlug ? false : undefined} className="cart-link" aria-current={cartCurrent}
+              aria-label={informational && error && !pilotProductSlug ? "Carrito no disponible" : undefined}>
+              <Icon name="bag" size={18} /> Carrito
+              {ready && !error && cartCount > 0 && <>
+                <span className="cart-count" aria-hidden="true">{cartCount}</span>
+                <span className="nav-visually-hidden">, {cartCount} {cartCount === 1 ? "unidad" : "unidades"}</span>
+              </>}
+            </Link>
             <button
               ref={menuTrigger}
+              type="button"
               aria-controls="category-navigation"
               className="mobile-menu icon-button"
               onClick={() => setMenu(!menu)}
               aria-expanded={menu}
-              aria-label={menu ? "Cerrar menú" : "Abrir menú"}
             >
-              <Icon name={menu ? "close" : "menu"} />
+              <Icon name={menu ? "close" : "menu"} size={18} /> Menú
             </button>
-          </div>
+          </nav>
         </header>
-        <nav className={`primary-navigation${projectHome || (informational && browsingCatalog) ? " aligned-primary-navigation" : ""}`} aria-label="Navegación principal">
-          <Link href="/" aria-current={path === "/" ? "page" : undefined}>Inicio</Link>
-          <Link href="/catalogo" aria-current={path === "/catalogo" ? "page" : undefined}>Catálogo</Link>
-        </nav>
         <nav
           id="category-navigation"
           ref={menuNav}
-          onClick={(event) => { if ((event.target as Element).closest("a")) setMenu(false); }}
+          onClick={(event) => {
+            if (!(event.target instanceof Element) || !event.target.closest("a")) return;
+            if (menu) menuTrigger.current?.focus();
+            setMenu(false);
+          }}
           className={`category-nav ${informational ? "approved-navigation" : ""} ${informational && browsingCatalog ? "catalog-category-navigation" : ""} ${menu ? "is-open" : ""}`}
           aria-label={projectHome ? "Secciones de Inicio" : "Categorías de productos"}
         >
           {projectHome ? <><Link href="/#empresa">La empresa</Link><Link href="/#cobertura">Cobertura</Link></> : informational ? approvedCategories.map((c) => (
-            <Link key={c.handle} href={`/c/${c.handle}`}>{c.name}</Link>
+            <Link key={c.handle} href={`/c/${c.handle}`} aria-current={path === `/c/${c.handle}` ? "page" : undefined}>{c.name}</Link>
           )) : categories.map((c) => (
-            <Link key={c.slug} href={`/c/${c.slug}`}>
+            <Link key={c.slug} href={`/c/${c.slug}`} aria-current={path === `/c/${c.slug}` ? "page" : undefined}>
               {c.short}
             </Link>
           ))}
@@ -332,8 +346,8 @@ export function DemoShell({ children, informational = false, approvedCategories 
             {projectHome ? "¿Qué vas a hacer?" : informational ? "Explorar por categoría" : "Explorar por objetivo"} <Icon name="arrow" size={15} />
           </Link>}
         </nav>
-        <main id="contenido" className="fr-main">
-          {informational && cartError && !projectHome && (!browsingCatalog || cartError.operation === "save") && <div className="page-pad selection-error" role="alert"><p>{error}</p><button className="text-link" style={{ minHeight: 44, paddingBlock: 8 }} onClick={() => { void loadSelection(); }}>Reintentar conexión</button></div>}
+        <main id="contenido" className="fr-main" tabIndex={-1}>
+          {informational && cartError && !projectHome && (!browsingCatalog || cartError.operation === "save") && !pilotRoute && <div className="page-pad selection-error" role="alert"><p>{error}</p><button className="text-link" style={{ minHeight: 44, paddingBlock: 8 }} onClick={() => { void loadSelection(); }}>Reintentar conexión</button></div>}
           <RouteMotion>{visualCatalog ? <VisualCatalogProvider catalog={visualCatalog}>{children}</VisualCatalogProvider> : children}</RouteMotion>
         </main>
         <footer className="fr-footer">

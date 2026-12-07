@@ -7,12 +7,64 @@ it has no invented SKU, brand, image, price, or product route.
 
 `data/approved/catalog.json` remains the historical 45-reference dataset.
 This selection does not delete, publish, import, or update Medusa records.
-Prices and availability remain unconfirmed; online purchase stays disabled.
-Each reference can be added to the saved quotation selection only while its
-Medusa draft, approval marker, SKU, and provisional price meet the selection
-policy. Repricing or publishing one reference disables selection for that
-reference only; it does not enable checkout or block the other references.
-Existing saved selections are not deleted.
+Prices and availability remain unconfirmed by default; online purchase stays disabled.
+Adding these references to the persisted quotation selection is also disabled
+until the backend has been explicitly synchronized. Existing saved selections
+are not deleted.
+
+## Optional cart quote
+
+Enable the storefront quote with server-side settings only:
+
+| Setting | Value |
+| --- | --- |
+| `FERREADY_COMMERCE_QUOTE_ENABLED` | `1` |
+| `FERREADY_COMMERCE_REGION_ID` | The Medusa region serving Colombia in COP |
+| `FERREADY_COMMERCE_SALES_CHANNEL_ID` | The single expected sales channel |
+| `MEDUSA_PUBLISHABLE_KEY` | The key scoped to that channel |
+| `MEDUSA_BACKEND_URL` | The explicit Medusa origin, with no URL path |
+
+The storefront reads the saved selection through its existing guest cookie,
+maps approved slugs to references, and calls `POST /store/commerce/quote`
+server-to-server. Only an exact, complete quote is shown for the current
+selection. Prices and validated quantities are a merchandise snapshot; there
+is no stock reservation, shipping quote, final payable total or payment link.
+From a current quote the shopper can prepare a native guest cart. The
+storefront re-reads the saved selection before creation, uses the same
+idempotency key for an unchanged selection in that browser, and revalidates
+the owned cart on return. Losing the guest cookies loses access to that cart.
+The draft-only first-15 policy for adding to saved selections remains separate
+from Medusa's eligibility for a commercial quote.
+
+### Direct product pilot
+
+To verify the independent product-to-cart path locally, set
+`FERREADY_COMMERCE_PILOT_SLUG=104412-a12-rot-1` in addition to the settings above.
+Use the disposable Medusa fixture's settings and set `STOREFRONT_ORIGIN` to the
+exact loopback storefront origin. The direct path starts at
+`/p/104412-a12-rot-1` and opens `/carrito/comercial` after preparation. It does
+not depend on the selection API or share its cart. It shows a price only for
+the quantity Medusa verified, then compares the current price before preparing
+the cart. The other approved PDPs retain their existing behavior.
+
+#### Browser verification
+
+Start the disposable fixture as described in the
+[backend pilot instructions](../apps/backend/src/api/README.md). Run `npm run
+build` in `apps/storefront`, then use the documented storefront environment
+with `npm run start -- --hostname 127.0.0.1` so the probe can check `Secure`
+cookies. With Playwright and Chromium available, run this from
+`apps/storefront`, using the `unitAmountMinor` value from the fixture:
+
+```bash
+STOREFRONT_URL=http://127.0.0.1:8000 \
+  PILOT_FIXTURE_UNIT_AMOUNT_MINOR=27000000 \
+  node tests/browser-commerce-pilot.probe.cjs
+```
+
+Set `PLAYWRIGHT_MODULE` if Playwright is installed separately. To also verify
+repricing, set `PILOT_FIXTURE_DB_CONTAINER` to the full ID of this run's
+disposable PostgreSQL container; the probe changes the test product's price.
 
 ## Source and media
 

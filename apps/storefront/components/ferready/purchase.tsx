@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { GuestCheckout } from "./guest-checkout";
 import { cartTotal } from "@/lib/prototype.mjs";
 import { products, money } from "./catalog";
@@ -8,33 +9,122 @@ import { Icon, useCart } from "./shell";
 import { QuantityInput } from "./quantity-input";
 import { SafeImage } from "./safe-image";
 import { useVisualCatalog } from "./catalog-context";
-import { ThermalReceipt } from "./thermal-receipt";
+import { ThermalReceipt, type CommercialReceipt } from "./thermal-receipt";
+import { formatCOP, merchandiseIssues } from "./commerce-views";
+import { cartMatchesQuoteSnapshot, type CartQuote, type GuestCartState, type QuoteCartLine } from "@/lib/cart-quote";
 import "./thermal-receipt.css";
 
-export function CartView({ selection = false }: { selection?: boolean }) {
-  const { cart, ready, busy, error, setQuantity } = useCart();
+type CartQuoteResult = CartQuote | { status: "stale" };
+type CommercialCartResponse = { items?: unknown; quote?: CartQuote; revision?: string; guestCart?: GuestCartState };
+type CartQuoteSnapshot = {
+  cart: QuoteCartLine[];
+  attempt: number;
+  result: CartQuoteResult;
+  revision?: string;
+  guestCart?: GuestCartState;
+};
+
+export function CartView({ selection = false, commercialQuoteEnabled = false, commercialOverview, commercialReceipt }: {
+  selection?: boolean;
+  commercialQuoteEnabled?: boolean;
+  commercialOverview?: ReactNode;
+  commercialReceipt?: CommercialReceipt;
+}) {
+  const { cart, ready, busy, error, retry, setQuantity } = useCart();
   const catalog = useVisualCatalog();
   const displayedProducts = selection ? catalog.products : products;
   const testSelection = selection && catalog.products.some(product => product.testCheckout);
   const total = cartTotal(cart, products);
-  return (
-    <div className="page-pad purchase-page">
-      <div className="breadcrumb">
-        <Link href="/">Inicio</Link>
-        <span>/</span>
-        <span>Carrito</span>
-      </div>
-      <div className="section-heading">
-        <h1>
-          Tu selección,
-          <br />a un paso.
-        </h1>
-        <Link className="text-link" href="/catalogo">
-          Seguir explorando <Icon name="arrow" size={20} />
-        </Link>
-      </div>
+  const [editedSlug, setEditedSlug] = useState<string | null>(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
+  const [quoteResult, setQuoteResult] = useState<CartQuoteSnapshot>();
+  const [preparingCart, setPreparingCart] = useState(false);
+  const preparing = useRef(false);
+  const guestCartStatus = useRef<HTMLParagraphElement>(null);
+  const prepareButton = useRef<HTMLButtonElement>(null);
+  const quoteActive = selection && commercialQuoteEnabled;
+  const combined = Boolean(commercialOverview);
+  const ItemHeading = combined ? "h3" : "h2";
+  const selectionItems = selection ? cart.flatMap(item => {
+    const product = displayedProducts.find(p => p.slug === item.slug);
+    if (!product && !combined) return [];
+    return [{ slug: item.slug, name: product?.name ?? item.slug, quantity: item.quantity }];
+  }) : [];
+  const showSummary = commercialReceipt && ready &&
+    (selectionItems.length > 0 || (commercialReceipt.quote ? true : commercialReceipt.unverified));
+  const editingQuantity = editedSlug !== null && cart.some(({ slug }) => slug === editedSlug);
+  useEffect(() => {
+    if (editedSlug && !editingQuantity) setEditedSlug(null);
+  }, [editedSlug, editingQuantity]);
+  const quoteReady = quoteActive && ready && !busy && !error && !editingQuantity && cart.length > 0;
+  useEffect(() => {
+    if (!quoteReady) return;
+    const controller = new AbortController();
+    const save = (result: CartQuoteResult, revision?: string, guestCart?: GuestCartState) => {
+      if (!controller.signal.aborted) setQuoteResult({ cart, attempt: quoteAttempt, result, revision, guestCart });
+    };
+    async function requestQuote() {
+      try {
+        const response = await fetch("/api/selection-cart?quote=1", {
+          cache: "no-store", credentials: "same-origin",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(14_000)]),
+        });
+        if (!response.ok) throw new Error("Quote unavailable");
+        const { items, quote, revision, guestCart } = await response.json() as CommercialCartResponse;
+        if (!cartMatchesQuoteSnapshot(cart, items)
+          || (quote?.status === "quoted" && !cartMatchesQuoteSnapshot(cart, quote.items))) save({ status: "stale" });
+        else save(quote ?? { status: "unavailable" }, revision, guestCart);
+      } catch {
+        save({ status: "unavailable" });
+      }
+    }
+    void requestQuote();
+    return () => controller.abort();
+  }, [cart, quoteAttempt, quoteReady]);
+  const snapshot = quoteReady && quoteResult?.cart === cart && quoteResult.attempt === quoteAttempt ? quoteResult : undefined;
+  const quote = snapshot?.result;
+  const pricedQuote = quote?.status === "quoted" ? quote : undefined;
+  const guestCart = snapshot?.guestCart;
+
+  async function prepareCart() {
+    if (preparing.current || !pricedQuote || !snapshot?.revision || guestCart === "saved") return;
+    preparing.current = true;
+    setPreparingCart(true);
+    const save = (update: Partial<CartQuoteSnapshot>) => {
+      setQuoteResult(current => current === snapshot ? { ...snapshot, ...update } : current);
+    };
+    try {
+      const response = await fetch("/api/selection-cart?commercial-cart=1", {
+        method: "POST", cache: "no-store", credentials: "same-origin",
+        headers: { "If-Match": `"${snapshot.revision}"` }, signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 412) {
+        save({ result: { status: "stale" }, guestCart: undefined });
+        return;
+      }
+      if (!response.ok) throw new Error("Cart unavailable");
+      const result = await response.json() as CommercialCartResponse;
+      if (result.revision !== snapshot.revision || !cartMatchesQuoteSnapshot(cart, result.items)
+        || (result.quote?.status === "quoted" && !cartMatchesQuoteSnapshot(cart, result.quote.items))) {
+        save({ result: { status: "stale" }, guestCart: undefined });
+      } else {
+        save({ result: result.quote ?? pricedQuote, guestCart: result.guestCart ?? "unavailable" });
+        if (result.guestCart === "saved" && document.activeElement === prepareButton.current) {
+          guestCartStatus.current?.focus();
+        }
+      }
+    } catch {
+      save({ guestCart: "unavailable" });
+    } finally {
+      preparing.current = false;
+      setPreparingCart(false);
+    }
+  }
+  const selectionContent = <>
       {!ready ? (
-        <p>Cargando tu carrito…</p>
+        <p role="status">{combined ? "Cargando tu selección…" : "Cargando tu carrito…"}</p>
+      ) : combined && !cart.length ? (
+        <p>{error ? "Reintenta la conexión para recuperar tu selección." : "Todavía no tienes productos pendientes de cotización."}</p>
       ) : !cart.length ? (
         <div className="empty-state">
           <Icon name="bag" size={48} />
@@ -52,15 +142,17 @@ export function CartView({ selection = false }: { selection?: boolean }) {
               if (!product) return selection ? (
                 <article className="cart-item" key={item.slug}>
                   <div>
-                    <h2>{item.slug}</h2>
+                    <ItemHeading>{item.slug}</ItemHeading>
                     <p>Esta referencia ya no está en el catálogo actual.</p>
-                    <button className="remove-item" disabled={busy} onClick={() => setQuantity(item.slug, 0)}>
+                    <button className="remove-item" disabled={busy || preparingCart} onClick={() => setQuantity(item.slug, 0)}>
                       Eliminar
                     </button>
                   </div>
                 </article>
                ) : null;
               const testCheckout = selection && "testCheckout" in product ? product.testCheckout : undefined;
+              const quotedLine = pricedQuote?.items.find(({ slug }) => slug === item.slug);
+              const lineIssue = quote?.status === "line_unavailable" && quote.slug === item.slug ? quote.issue : undefined;
                return (
                 <article className="cart-item" key={item.slug}>
                   <Link href={`/p/${item.slug}`}>
@@ -73,56 +165,90 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                   </Link>
                   <div>
                     <span className="product-brand">{product.brand}{"reference" in product && product.reference ? ` · ${product.reference}` : ""}</span>
-                    <h2>
+                    <ItemHeading>
                       <Link href={`/p/${item.slug}`}>{product.name}</Link>
-                    </h2>
-                    <span>{product.price === null ? "Precio por confirmar" : `${money(product.price)}${testCheckout ? " COP · TEST" : ""} por unidad`}</span>
-                    {testCheckout && <p>Existencias iniciales de prueba: {testCheckout.initialStock}; no indica disponibilidad actual.</p>}
+                    </ItemHeading>
+                    {quotedLine ? <>
+                      <span>{formatCOP(quotedLine.unitAmountMinor)} por unidad {quotedLine.taxInclusive ? "(con impuestos)" : "(sin impuestos)"}</span>
+                      <p className="cart-quote-availability">{quotedLine.quantity === 1 ? "1 unidad validada" : `${quotedLine.quantity} unidades validadas`}</p>
+                    </> : <>
+                      <span>{combined || product.price === null ? "Precio por confirmar" : `${money(product.price)}${testCheckout ? " COP · TEST" : ""} por unidad`}</span>
+                      {testCheckout && <p>Existencias iniciales de prueba: {testCheckout.initialStock}; no indica disponibilidad actual.</p>}
+                    </>}
+                    {lineIssue && <p className="cart-quote-availability">{merchandiseIssues[lineIssue]}</p>}
                     <button
                       className="remove-item"
-                      disabled={busy}
+                      disabled={busy || preparingCart}
                       onClick={() => setQuantity(item.slug, 0)}
                     >
                       Eliminar
                     </button>
                   </div>
                   <div className="cart-item-controls">
-                    <strong>{product.price === null ? "Por definir" : `${money(product.price * item.quantity)}${testCheckout ? " COP · TEST" : ""}`}</strong>
-                    <QuantityInput name={product.name} value={item.quantity} disabled={busy} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
+                    {!combined && <strong>{quotedLine ? formatCOP(quotedLine.lineAmountMinor) : product.price === null ? "Por definir" : `${money(product.price * item.quantity)}${testCheckout ? " COP · TEST" : ""}`}</strong>}
+                    <QuantityInput name={product.name} value={item.quantity} disabled={busy || preparingCart} commitOnBlur={selection}
+                      onDraftChange={quoteActive ? edited => setEditedSlug(edited ? item.slug : null) : undefined}
+                      onChange={(quantity) => setQuantity(item.slug, quantity)} />
                   </div>
                 </article>
               );
             })}
-            <div className="cart-guidance">
+            {!combined && <div className="cart-guidance">
               <Icon name="check" />
               <p>
                 ¿Todo listo? Comprueba las medidas y la compatibilidad de cada
                 producto antes de continuar.
               </p>
-            </div>
+            </div>}
           </div>
-          <aside className="order-summary">
+          {!combined && <aside className="order-summary">
             <h2>{selection ? "Resumen de tu selección" : "Resumen de tu compra"}</h2>
             <div className="summary-row">
               <span>
-                Productos ({cart.reduce((n, p) => n + p.quantity, 0)})
+                {quoteActive ? "Subtotal de productos" : `Productos (${cart.reduce((n, p) => n + p.quantity, 0)})`}
               </span>
-              <span>{selection ? "Por definir" : money(total)}</span>
+              <strong>{pricedQuote ? formatCOP(pricedQuote.itemsAmountMinor) : selection ? "Por definir" : money(total)}</strong>
             </div>
             <div className="summary-row">
               <span>{selection ? "Envío" : "Envío estimado a Bogotá"}</span>
               <span>{selection ? "Por confirmar" : money(12000)}</span>
             </div>
-            <p className="summary-note">
+            {quoteActive ? <>
+              <p className="summary-note" role="status">
+                {pricedQuote ? "Las cantidades se validaron al consultar. La cotización no reserva existencias ni incluye el envío ni los impuestos pendientes."
+                  : quote?.status === "stale" ? "La selección cambió. Actualiza el carrito para consultar las cantidades actuales."
+                    : quote?.status === "line_unavailable" ? "Revisa la referencia indicada. No se pudo cotizar toda la selección."
+                      : quote?.status === "unavailable" ? "No pudimos consultar el precio y la disponibilidad. Tu selección sigue guardada."
+                        : editingQuantity ? "Confirma la cantidad para actualizar la cotización."
+                          : quoteReady ? "Consultando precios y disponibilidad…" : "Precio y disponibilidad por confirmar."}
+              </p>
+              {quoteReady && <button type="button" className="text-link cart-quote-refresh" aria-disabled={!quote || preparingCart} onClick={() => {
+                if (preparingCart) return;
+                if (quote?.status === "stale") retry();
+                else if (quote) setQuoteAttempt(attempt => attempt + 1);
+              }}>{quote?.status === "stale" ? "Actualizar carrito" : guestCart === "saved" ? "Volver a verificar carrito" : "Volver a cotizar"}</button>}
+              <p className="summary-note cart-guest-status" ref={guestCartStatus} tabIndex={-1} role="status">
+                {guestCart === "saved" ? "El carrito comercial está guardado. Todavía no es un pedido."
+                  : guestCart === "unresolved" ? "El guardado está pendiente de confirmación. Reintenta con la misma selección."
+                    : guestCart === "changed" ? "El carrito comercial cambió. Modifica tu selección para preparar otro."
+                      : guestCart === "unavailable" ? "No pudimos confirmar el guardado. Tu selección sigue disponible." : ""}
+              </p>
+              {pricedQuote && snapshot?.revision && guestCart !== "saved" && guestCart !== "changed" &&
+                <button type="button" ref={prepareButton} className="button button-dark" aria-disabled={preparingCart} onClick={() => { void prepareCart(); }}>
+                  {preparingCart ? "Preparando carrito…" : guestCart === "unresolved" ? "Reintentar guardado" : "Preparar carrito"}
+                </button>}
+            </> : <p className="summary-note">
               {testSelection ? "Carrito guardado sin reserva ni cobro. Los precios TEST no son una cotización comercial; la disponibilidad actual se valida en el checkout de prueba." : selection ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Podrás elegir la zona en el siguiente paso."}
-            </p>
-            <div className="summary-total">
+            </p>}
+            {!quoteActive && <div className="summary-total">
               <span>Total estimado</span>
               <strong>{selection ? "Por definir" : money(total + 12000)}</strong>
-            </div>
+            </div>}
             {selection ? <>
-              <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>
-              <button className="button button-red" disabled>{testSelection ? "Esta selección no inicia compras" : "Compra aún no disponible"}</button>
+              <a href="#resumen-seleccion" className={quoteActive ? "text-link cart-quote-refresh" : "button button-dark"}>
+                Ver resumen <Icon name="arrow" size={20} />
+              </a>
+              {!quoteActive && <button className="button button-red" disabled>{testSelection ? "Esta selección no inicia compras" : "Compra aún no disponible"}</button>}
             </> : <Link href="/checkout" className="button button-red">
               Continuar con la compra <Icon name="arrow" size={20} />
             </Link>}
@@ -131,15 +257,45 @@ export function CartView({ selection = false }: { selection?: boolean }) {
               {testSelection && " La compra TEST es independiente de esta selección. Consulte la ficha del producto para conocer su habilitación."}
             </p>
             {selection && <section id="resumen-seleccion" className="thermal-result" aria-label="Resumen de selección">
-              <ThermalReceipt mode="selection" items={cart.flatMap(item => {
-                const product = displayedProducts.find(p => p.slug === item.slug);
-                return product ? [{ slug: item.slug, name: product.name, quantity: item.quantity }] : [];
-              })} />
+              <ThermalReceipt mode="selection" items={selectionItems} />
               <button className="button button-dark" onClick={() => window.print()}>Imprimir resumen</button>
             </section>}
-          </aside>
+          </aside>}
         </div>
       )}
+  </>;
+
+  return (
+    <div className={`page-pad purchase-page${combined ? " combined-cart" : ""}`}>
+      <div className="breadcrumb">
+        <Link href="/">Inicio</Link>
+        <span>/</span>
+        <span>Carrito</span>
+      </div>
+      <div className="section-heading">
+        <h1>{combined || quoteActive ? "Tu carrito" : <>Tu selección,<br />a un paso.</>}</h1>
+        <Link className="text-link" href="/catalogo">
+          Seguir explorando <Icon name="arrow" size={20} />
+        </Link>
+      </div>
+      {combined ? <>
+        <p className="combined-cart-note">No se aceptan pagos, no se reservan existencias y no se crean pedidos.</p>
+        {showSummary && <a href="#resumen-seleccion" className="button button-dark combined-cart-summary-link">
+          Ver resumen <Icon name="arrow" size={20} />
+        </a>}
+        <div className="combined-cart-sections">
+          {commercialOverview}
+          <section className="saved-cart" aria-labelledby="saved-selection-title">
+            <h2 id="saved-selection-title">Pendientes de cotización</h2>
+            <p>Estos productos están guardados con precio y disponibilidad por confirmar. No se incluyen en el subtotal.</p>
+            {selectionContent}
+          </section>
+        </div>
+        {showSummary && <section id="resumen-seleccion" className="thermal-result" aria-label="Resumen del carrito" tabIndex={-1}>
+          <ThermalReceipt mode="cart" items={selectionItems} commercial={commercialReceipt} />
+          <button type="button" className="button button-dark" disabled={busy} onClick={() => window.print()}>Imprimir resumen</button>
+        </section>}
+      </> : selectionContent}
     </div>
   );
 }
