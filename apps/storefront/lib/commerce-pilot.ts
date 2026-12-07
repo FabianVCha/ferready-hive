@@ -1,7 +1,8 @@
 import type { CartQuote, GuestCartState } from "./cart-quote";
 
 export const pilotCartAPI = "/api/commerce/pilot-cart";
-export const pilotCartPath = "/carrito/comercial";
+export const pilotProductSlug = "104412-a12-rot-1";
+export const storefrontCartPath = "/carrito";
 
 export function parsePilotQuantity(value: string | null) {
   return value && /^(?:[1-9]\d?|100)$/.test(value) ? Number(value) : null;

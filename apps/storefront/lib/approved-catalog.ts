@@ -2,11 +2,13 @@ import { validateCatalog } from "@hive-web/catalog-schema";
 import input from "../../../data/project/first15-truper.json";
 import { projectConfig } from "@/data/project-config.mjs";
 import { first15Categories, first15Discovery } from "@/data/first15-discovery";
+import { pilotProductSlug } from "./commerce-pilot";
 import type { VisualCatalog } from "@/components/ferready/catalog-context";
 // @ts-expect-error The plain-JS policy projection is validated by catalog-test-policy.test.mjs.
 import { checkoutTestProducts as policyProducts } from "@/data/checkout-test-policy.mjs";
 
 const checkoutTestProducts: { reference: string; sku: string; unitPriceCOP: number; initialStock: number }[] = policyProducts;
+const showCheckoutTest = process.env.FERREADY_COMMERCE_PILOT_SLUG !== pilotProductSlug;
 
 const result = validateCatalog({
   ...input,
@@ -32,8 +34,9 @@ export const approvedVisualCatalog: VisualCatalog = {
     brand: product.brand ?? "",
     category: approvedCatalog.categories.find((category) => category.handle === product.category)!.name,
     categorySlug: product.category,
-    price: checkoutTestProducts.find(item => item.reference === product.reference)?.unitPriceCOP ?? product.price_cop,
+    price: (showCheckoutTest ? checkoutTestProducts.find(item => item.reference === product.reference)?.unitPriceCOP : undefined) ?? product.price_cop,
     testCheckout: (() => {
+      if (!showCheckoutTest) return undefined;
       const item = checkoutTestProducts.find(item => item.reference === product.reference);
       return item ? { sku: item.sku, initialStock: item.initialStock, enabled: process.env.CHECKOUT_TEST_ENABLED === "1" } : undefined;
     })(),

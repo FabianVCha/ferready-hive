@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { parsePendingPilotAttempt, parsePilotQuantity, pilotCartAPI, pilotCartPath,
+import { parsePendingPilotAttempt, parsePilotQuantity, pilotCartAPI, storefrontCartPath,
   type PendingPilotAttempt, type PilotCartReply } from "@/lib/commerce-pilot";
 import { formatCOP, merchandiseIssues } from "./commerce-views";
 import { Icon } from "./shell";
@@ -104,7 +104,7 @@ export function PilotPurchase({ initialQuantity = 1, reconfirmPrice = false }: {
     }
   }
 
-  const notice = pending?.manual ? "Este intento necesita revisión manual. No vuelvas a enviarlo; revisa tu carrito comercial para saber qué quedó guardado."
+  const notice = pending?.manual ? "Este intento necesita revisión manual. No vuelvas a enviarlo. Puedes consultar lo que ya está confirmado en tu carrito."
     : pending ? "El guardado aún no se confirma. Espera un momento y verifica el mismo intento."
     : !quantity ? "Ingresa una cantidad entre 1 y 100."
     : !reply ? "Consultando precio y disponibilidad…"
@@ -117,7 +117,7 @@ export function PilotPurchase({ initialQuantity = 1, reconfirmPrice = false }: {
               : "No pudimos confirmar el precio y la disponibilidad.";
 
   return (
-    <section className="pilot-purchase" aria-label="Preparar carrito comercial">
+    <section className="pilot-purchase" aria-label="Precio y disponibilidad para el carrito">
       {line && <p className="detail-price">
         {formatCOP(line.unitAmountMinor)} <small>por unidad {line.taxInclusive ? "· con impuestos" : "· sin impuestos"}</small>
       </p>}
@@ -141,8 +141,8 @@ export function PilotPurchase({ initialQuantity = 1, reconfirmPrice = false }: {
           <button type="button" className="text-link" onClick={() => { setReply(undefined); setAttempt(value => value + 1); }}>
             Volver a consultar
           </button>}
-        {saved && <a className="text-link" href={pilotCartPath}>Ver carrito comercial <Icon name="arrow" size={18} /></a>}
-        {pending?.manual && <a className="text-link" href={pilotCartPath}>Revisar carrito comercial <Icon name="arrow" size={18} /></a>}
+        {saved && <a className="text-link" href={storefrontCartPath}>Ver carrito <Icon name="arrow" size={18} /></a>}
+        {pending?.manual && <a className="text-link" href={storefrontCartPath}>Revisar carrito <Icon name="arrow" size={18} /></a>}
       </div>
       <p className="summary-note">Preparar el carrito no reserva productos ni realiza cobros.</p>
     </section>
