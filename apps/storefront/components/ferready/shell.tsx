@@ -12,7 +12,7 @@ import { RouteMotion } from "./route-motion";
 import { storefront } from "@/data/storefront.mjs";
 import type { CSSProperties } from "react";
 import { VisualCatalogProvider, type VisualCatalog } from "./catalog-context";
-import { pilotCartPath } from "@/lib/commerce-pilot";
+import { storefrontCartPath } from "@/lib/commerce-pilot";
 
 export function Icon({ name, size = 22 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -165,13 +165,13 @@ export function DemoShell({ children, informational = false, approvedCategories 
     };
   }, [menu]);
   const path = usePathname();
-  const pilotRoute = Boolean(pilotProductSlug && (path === `/p/${pilotProductSlug}` || path === pilotCartPath));
+  const pilotRoute = Boolean(pilotProductSlug && path === `/p/${pilotProductSlug}`);
   const testCatalog = !pilotRoute && visualCatalog?.products.some(product => product.testCheckout);
   const projectHome = informational && path === "/";
   const browsingCatalog = path === "/catalogo" || path.startsWith("/c/");
   const catalogCurrent = path === "/catalogo" ? "page" : browsingCatalog || path.startsWith("/p/") ? "location" : undefined;
-  const cartCurrent = path === "/carrito" || (pilotRoute && path === pilotCartPath) ? "page" : path === "/checkout" ? "location" : undefined;
-  const cartCount = pilotRoute ? 0 : cart.reduce((total, product) => total + product.quantity, 0);
+  const cartCurrent = path === storefrontCartPath ? "page" : path === "/checkout" ? "location" : undefined;
+  const cartCount = pilotProductSlug ? 0 : cart.reduce((total, product) => total + product.quantity, 0);
   const error = pilotRoute ? "" : cartError?.message ?? "";
   useEffect(() => {
     if (informational) {
@@ -304,8 +304,8 @@ export function DemoShell({ children, informational = false, approvedCategories 
           <nav className="primary-navigation" aria-label="Navegación principal">
             <Link href="/" aria-current={path === "/" ? "page" : undefined}><Icon name="home" size={18} /> Inicio</Link>
             <Link href="/catalogo" aria-current={catalogCurrent}><Icon name="catalog" size={18} /> Catálogo</Link>
-            <Link href={pilotRoute ? pilotCartPath : "/carrito"} prefetch={pilotRoute ? false : undefined} className="cart-link" aria-current={cartCurrent}
-              aria-label={informational && error ? "Carrito no disponible" : undefined}>
+            <Link href={storefrontCartPath} prefetch={pilotProductSlug ? false : undefined} className="cart-link" aria-current={cartCurrent}
+              aria-label={informational && error && !pilotProductSlug ? "Carrito no disponible" : undefined}>
               <Icon name="bag" size={18} /> Carrito
               {ready && !error && cartCount > 0 && <>
                 <span className="cart-count" aria-hidden="true">{cartCount}</span>

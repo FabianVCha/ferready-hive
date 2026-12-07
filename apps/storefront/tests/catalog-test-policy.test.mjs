@@ -42,6 +42,39 @@ async function loadStorefront(informational, file = 'storefront', visualProducts
   return { ...await import(moduleURL), moduleURL };
 }
 const product = { slug: 'tool', name: 'Herramienta', brand: 'Truper', category: 'Herramientas', categorySlug: 'tools', specs: {}, price: 5000, testCheckout: { sku: 'checkout-test-103740', initialStock: 10, enabled: true } };
+
+test('thermal cart summary separates confirmed merchandise from drafts and omits unverified amounts', async () => {
+  const compile = code => url(transpileModule(code, {
+    compilerOptions: { module: ModuleKind.ESNext, jsx: JsxEmit.ReactJSX },
+  }).outputText.replaceAll('"react/jsx-runtime"', JSON.stringify(import.meta.resolve('react/jsx-runtime'))));
+  const commerceViews = compile(await readFile(new URL('../components/ferready/commerce-views.tsx', import.meta.url), 'utf8'));
+  const receipt = await readFile(new URL('../components/ferready/thermal-receipt.tsx', import.meta.url), 'utf8');
+  const { ThermalReceipt } = await import(compile(receipt
+    .replace('"@/lib/guest-checkout"', JSON.stringify(url('export const receiptDeliveryFields=()=>[];')))
+    .replace('"./catalog"', JSON.stringify(url('export const money=()=>"";')))
+    .replace('"@/data/storefront.mjs"', JSON.stringify(url('export const storefront={brandName:"Ferready"};')))
+    .replace('"./commerce-views"', JSON.stringify(commerceViews))));
+  const draft = { slug: 'draft', name: 'Taladro pendiente', quantity: 1 };
+  const render = commercial => renderToStaticMarkup(createElement(ThermalReceipt, { mode: 'cart', items: [draft], commercial }));
+  const priced = render({
+    quote: { status: 'quoted', itemsAmountMinor: 54000000, items: [
+      { slug: 'approved', quantity: 2, unitAmountMinor: 27000000, lineAmountMinor: 54000000, taxInclusive: false },
+    ] },
+    productNames: new Map([['approved', 'Código 104412']]),
+  });
+  assert.match(priced, /Productos con precio confirmado[\s\S]*Código 104412[\s\S]*2 × COP\s270\.000[\s\S]*Subtotal de productos<\/dt><dd>COP\s540\.000/);
+  assert.match(priced, /Pendientes de cotización[\s\S]*Taladro pendiente[\s\S]*1 unidad[\s\S]*Precio por confirmar/);
+  assert.match(priced, /Documento no fiscal[\s\S]*No es factura ni comprobante de pago\. No genera pedidos ni reserva existencias/);
+  assert.doesNotMatch(priced, />Total|<dt>Envío|<dt>Impuestos/);
+  for (const unverified of [false, true]) {
+    const html = render({ quote: null, unverified });
+    assert.match(html, unverified ? /Precio y disponibilidad sin verificar/ : /Sin productos con precio confirmado/);
+    assert.match(html, /Taladro pendiente/);
+    assert.doesNotMatch(html, /COP|Subtotal de productos|Código 104412/);
+  }
+  const original = renderToStaticMarkup(createElement(ThermalReceipt, { mode: 'selection', items: [draft] }));
+  assert.match(original, /Resumen de selección[\s\S]*Precios por definir[\s\S]*<dt>Total<\/dt><dd>Por definir/);
+});
 test('policy overlays exactly fourteen active references without altering raw or historical catalog', async () => {
   const { checkoutTestProducts } = await import('../data/checkout-test-policy.mjs');
   assert.equal(checkoutTestProducts.length, 14);
@@ -95,9 +128,12 @@ test('approved visual projection keeps informational mode and gates all fourteen
     .replace('"../../../data/project/first15-truper.json"', JSON.stringify(url(`export default ${JSON.stringify(source)};`)))
     .replace('"@/data/project-config.mjs"', JSON.stringify(url('export const projectConfig={catalogSource:"approved"};')))
     .replace('"@/data/first15-discovery"', JSON.stringify(url(discovery)))
+    .replace('"./commerce-pilot"', JSON.stringify(new URL('../lib/commerce-pilot.ts', import.meta.url).href))
     .replace('"@/data/checkout-test-policy.mjs"', JSON.stringify(new URL('../data/checkout-test-policy.mjs', import.meta.url).href));
   const previous = process.env.CHECKOUT_TEST_ENABLED;
+  const previousPilot = process.env.FERREADY_COMMERCE_PILOT_SLUG;
   try {
+    delete process.env.FERREADY_COMMERCE_PILOT_SLUG;
     for (const flag of ['0', '1', 'true']) {
       process.env.CHECKOUT_TEST_ENABLED = flag;
       const compiled = transpileModule(code + `\n// ${flag}`, { compilerOptions: { module: ModuleKind.ESNext } }).outputText;
@@ -111,7 +147,15 @@ test('approved visual projection keeps informational mode and gates all fourteen
       }
       assert.match(approvedVisualCatalog.pending[0].note, /No disponible para compra/);
     }
-  } finally { previous === undefined ? delete process.env.CHECKOUT_TEST_ENABLED : process.env.CHECKOUT_TEST_ENABLED = previous; }
+    process.env.CHECKOUT_TEST_ENABLED = '1';
+    process.env.FERREADY_COMMERCE_PILOT_SLUG = '104412-a12-rot-1';
+    const compiled = transpileModule(code + '\n// commercial cart', { compilerOptions: { module: ModuleKind.ESNext } }).outputText;
+    const { approvedVisualCatalog } = await import(url(compiled));
+    assert.ok(approvedVisualCatalog.products.every(p => p.price === null && p.testCheckout === undefined));
+  } finally {
+    previous === undefined ? delete process.env.CHECKOUT_TEST_ENABLED : process.env.CHECKOUT_TEST_ENABLED = previous;
+    previousPilot === undefined ? delete process.env.FERREADY_COMMERCE_PILOT_SLUG : process.env.FERREADY_COMMERCE_PILOT_SLUG = previousPilot;
+  }
 });
 
 test('all fourteen selection rows label TEST prices and initial stock without turning selection into checkout', async () => {

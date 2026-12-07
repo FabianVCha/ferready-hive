@@ -42,7 +42,7 @@ export function MerchandiseQuoteSummary({ state, productNames, embedded = false 
         })}
       </ul>
       <dl><div className="summary-total"><dt>Subtotal de productos</dt><dd><strong>{formatCOP(state.itemsAmountMinor)}</strong></dd></div></dl>
-      <p className="summary-note">Las cantidades solicitadas estaban disponibles al consultar. La cotización no reserva existencias. El envío y cualquier impuesto pendiente se confirman antes del pago.</p>
+      <p className="summary-note">Las cantidades solicitadas estaban disponibles al consultar. La cotización no reserva existencias. El subtotal no incluye envío ni impuestos pendientes.</p>
   </>;
   return embedded ? details : (
     <section className="order-summary commerce-summary" aria-label="Cotización de productos">
