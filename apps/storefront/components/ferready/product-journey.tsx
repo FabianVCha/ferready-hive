@@ -17,7 +17,7 @@ function headerInset() {
   return Math.ceil(document.querySelector(".fr-header")?.getBoundingClientRect().height ?? 88);
 }
 
-export function ProductJourney({ product, children }: { product: DisplayProduct; children: ReactNode }) {
+export function ProductJourney({ product, children, pilot = false }: { product: DisplayProduct; children: ReactNode; pilot?: boolean }) {
   const parcelLogo = brandLogo(storefront);
   const tapeLogo = brandLogo(storefront, true);
   const { informational } = useVisualCatalog();
@@ -148,7 +148,7 @@ export function ProductJourney({ product, children }: { product: DisplayProduct;
             </article>)}
             <article data-journey-chapter aria-hidden={chapter !== 3} inert={chapter !== 3} id={`etapa-3-${product.slug}`} className="journey-checkout">
               <h3>{informational ? "Conoce los detalles antes de elegir." : "Tu próximo proyecto. En camino."}</h3>
-              <p>{product.testCheckout ? "Empaque ilustrativo. Precio TEST; disponibilidad actual validada por el servidor en el checkout de prueba." : informational ? "Empaque ilustrativo. Precio y disponibilidad por confirmar; sin compra en línea." : "Empaque y pedido de demostración. No se realiza un pago."}</p>
+              <p>{pilot ? "Empaque ilustrativo. El envío y el pago aún no están habilitados." : product.testCheckout ? "Empaque ilustrativo. Precio TEST; disponibilidad actual validada por el servidor en el checkout de prueba." : informational ? "Empaque ilustrativo. Precio y disponibilidad por confirmar; sin compra en línea." : "Empaque y pedido de demostración. No se realiza un pago."}</p>
             </article>
             </div>
             {children}

@@ -5,6 +5,7 @@ import { isDemoEnabled } from "@/lib/prototype.mjs";
 import { storefront } from "@/data/storefront.mjs";
 import { brandIcon } from "@/lib/storefront-brand.mjs";
 import { approvedCatalog, approvedVisualCatalog, usesApprovedCatalog } from "@/lib/approved-catalog";
+import { commercialPilot } from "@/lib/commerce-pilot.server";
 
 import "./globals.css";
 import "./ferready.css";
@@ -38,7 +39,10 @@ export default function RootLayout({
     return (
       <html lang="es-CO">
         <body>
-          <DemoShell informational={!demo} approvedCategories={approvedCatalog.categories} visualCatalog={!demo ? approvedVisualCatalog : undefined}>{children}</DemoShell>
+          <DemoShell informational={!demo} approvedCategories={approvedCatalog.categories}
+            visualCatalog={!demo ? approvedVisualCatalog : undefined} pilotProductSlug={commercialPilot()?.product.handle}>
+            {children}
+          </DemoShell>
         </body>
       </html>
     );

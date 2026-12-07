@@ -25,6 +25,9 @@ async function loadStorefront(informational, file = 'storefront', visualProducts
     './guest-checkout': 'export const GuestCheckout=()=>null;',
     './quantity-input': 'export const QuantityInput=()=>null;',
     './thermal-receipt': 'export const ThermalReceipt=()=>null;',
+    './pilot-purchase': 'export const PilotPurchase=()=>null;',
+    './commerce-views': 'export const formatCOP=()=>""; export const merchandiseIssues={};',
+    '@/lib/cart-quote': 'export const cartMatchesQuoteSnapshot=()=>false;',
   };
   if (file !== 'storefront') {
     const storefront = await loadStorefront(informational);
