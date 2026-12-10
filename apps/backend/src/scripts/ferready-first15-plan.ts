@@ -8,6 +8,8 @@ export const PRICE_COP = 350_000;
 export const ASSET_ORIGIN = "https://ferready.odelza.com";
 export const SELECTION_MARKER = "ferready_first15_selection";
 export const SELECTION_VERSION = "verified-v1";
+export type CatalogContext = { price: number; origin: string };
+const productionContext: CatalogContext = { price: PRICE_COP, origin: ASSET_ORIGIN };
 export const HANDLES = [
   "104412-a12-rot-1", "104271-n20-rat-2", "14659-roto-1-2a9", "11145-cha-22nc",
   "11899-dicof-4510x", "11335-jbac-11", "12906-sepo-280b", "40159-tq-1-4j",
@@ -67,6 +69,7 @@ export function buildPlan(
   products: ProductIdentity[],
   variants: VariantIdentity[],
   priceSetsByVariant: Map<string, PriceSet[]>,
+  context: CatalogContext = productionContext,
 ) {
   return batch.map((source): PlanEntry => {
     const matches = products.filter((product) =>
@@ -101,7 +104,7 @@ export function buildPlan(
     return {
       source,
       current: { product, variant, priceSet, base },
-      action: base && Number(base.amount) === PRICE_COP ? "unchanged" : "update",
+      action: base && Number(base.amount) === context.price ? "unchanged" : "update",
     };
   });
 }
@@ -116,12 +119,12 @@ export function requireReviewedPlan(actual: string, reviewed: string) {
   }
 }
 
-export function prepareChanges(plan: PlanEntry[], channelId: string) {
+export function prepareChanges(plan: PlanEntry[], channelId: string, context: CatalogContext = productionContext) {
   const products: CreateProductWorkflowInputDTO[] = [];
   const updates: UpsertVariantPricesWorkflowInput = { previousVariantIds: [], variantPrices: [] };
   for (const { source, current, action } of plan) {
     if (!current) {
-      const images = source.images.map((path) => ({ url: new URL(path, ASSET_ORIGIN).href }));
+      const images = source.images.map((path) => ({ url: new URL(path, context.origin).href }));
       products.push({
         title: source.title,
         handle: source.handle,
@@ -138,7 +141,7 @@ export function prepareChanges(plan: PlanEntry[], channelId: string) {
           image_source_url: source.image_source_url,
           approved_by: source.approved_by,
           approved_at: source.approved_at,
-          gallery: source.gallery.map((image) => ({ ...image, src: new URL(image.src, ASSET_ORIGIN).href })),
+          gallery: source.gallery.map((image) => ({ ...image, src: new URL(image.src, context.origin).href })),
           pricing_status: "quote_required",
           availability_status: "unconfirmed",
         },
@@ -150,7 +153,7 @@ export function prepareChanges(plan: PlanEntry[], channelId: string) {
           manage_inventory: false,
           allow_backorder: false,
           options: { Presentación: "Única" },
-          prices: [{ currency_code: "cop", amount: PRICE_COP }],
+          prices: [{ currency_code: "cop", amount: context.price }],
         }],
       });
     } else if (action === "update") {
@@ -166,8 +169,8 @@ export function prepareChanges(plan: PlanEntry[], channelId: string) {
         variant_id: current.variant.id,
         product_id: current.product.id,
         prices: [...preserved, current.base
-          ? { id: current.base.id, amount: PRICE_COP }
-          : { currency_code: "cop", amount: PRICE_COP }],
+          ? { id: current.base.id, amount: context.price }
+          : { currency_code: "cop", amount: context.price }],
       });
     }
   }
