@@ -5,6 +5,7 @@ import SelectionCartService from "../../modules/selection-cart/service";
 import { SELECTION_CART_MODULE } from "../../modules/selection-cart";
 import { HANDLES } from "../../scripts/ferready-first15-plan";
 import { eligibleFirst15 } from "./first15-eligibility";
+import { commerceCart } from "./commerce";
 
 function session(req: MedusaRequest): string | null {
   const token = req.headers["x-selection-token"];
@@ -38,6 +39,9 @@ async function respond(req: MedusaRequest, res: MedusaResponse, hash: string, el
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const hash = session(req);
   if (!hash) { res.status(401).json({ message: "Session required" }); return; }
+  if (process.env.FERREADY_LOCAL_COMMERCE === "1") {
+    await commerceCart(req, res, hash); return;
+  }
   await respond(req, res, hash);
 }
 
@@ -49,6 +53,9 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       typeof body.slug !== "string" || body.slug.length > 150 ||
       !Number.isInteger(body.quantity) || (body.quantity as number) < 0 || (body.quantity as number) > 20) {
     res.status(400).json({ message: "Expected product slug and quantity from 0 to 20" }); return;
+  }
+  if (process.env.FERREADY_LOCAL_COMMERCE === "1") {
+    await commerceCart(req, res, hash, { slug: body.slug, quantity: body.quantity as number }); return;
   }
   const service: SelectionCartService = req.scope.resolve(SELECTION_CART_MODULE);
   const slug = body.slug;
