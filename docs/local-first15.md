@@ -50,3 +50,7 @@ release/image/origin checks and COP 350,000 contract.
 This does not enable checkout or real charges. The frontend still uses its
 informational selection flow and does not display these backend test prices.
 The hose remains pending until its reference and assets are supplied.
+
+For the next local phase, see [the native Medusa cart](local-medusa-cart.md).
+Its preparation publishes the local references. After that, the draft-only
+first15 price synchronization intentionally refuses to run on those products.

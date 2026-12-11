@@ -14,10 +14,14 @@ const allowed = {
   "first15-preview": ["exec", "./src/scripts/ferready-first15-local.ts"],
   "first15-check": ["exec", "./src/scripts/ferready-first15-local.ts"],
   "first15-apply": ["exec", "./src/scripts/ferready-first15-local.ts"],
+  "commerce-prepare": ["exec", "./src/scripts/ferready-commerce-local.ts"],
 };
 const command = allowed[process.argv[2] ?? "dev"];
-if (!command) throw new Error("Use dev, migrate, search, import or first15-preview/check/apply");
+if (!command) throw new Error("Use dev, migrate, search, import, commerce-prepare or first15-preview/check/apply");
 const mode = process.argv[2]?.startsWith("first15-") ? process.argv[2].slice(8) : undefined;
+if (process.argv[2] === "commerce-prepare" && process.argv.length > 3) {
+  throw new Error("Use commerce-prepare without additional arguments");
+}
 if (mode && process.argv.slice(3).length !== (mode === "preview" ? 0 : 1)) {
   throw new Error("Use first15-preview, or first15-check/apply <reviewed-sha256>");
 }
@@ -41,6 +45,7 @@ const env = {
   JWT_SECRET: token(),
   COOKIE_SECRET: token(),
   FERREADY_LOCAL_CATALOG: "1",
+  FERREADY_LOCAL_COMMERCE: "1",
   ...(mode ? { FERREADY_CATALOG_MODE: mode, FERREADY_CATALOG_REVIEWED: process.argv[3] ?? "" } : {}),
 };
 console.log(`Using local ferready_hive on 127.0.0.1:55433 (${process.argv[2] ?? "dev"}).`);
