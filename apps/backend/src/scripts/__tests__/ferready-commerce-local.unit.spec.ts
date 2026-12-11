@@ -13,9 +13,10 @@ test("local preparation publishes only approved references and preserves existin
   const products = HANDLES.map((handle, i) => ({ id: `product-${i}`, handle, status: "draft",
     metadata: { reference: handle.split("-")[0], approved_by: "owner" }, sales_channels: [{ id: "channel" }],
     variants: [{ id: `variant-${i}`, sku: handle.split("-")[0] }] }));
-  const services = { query: { graph: async () => ({ data: products }) },
+  let regions: any[] = [];
+  const services = { query: { graph: async ({ entity }) => ({ data: entity === "region" ? regions : products }) },
     store: { listStores: async () => [{ id: "store", default_sales_channel_id: "channel", supported_currencies: [{ currency_code: "eur", is_default: true }] }] },
-    region: { listRegions: async () => [] } };
+    region: { listRegions: async () => regions } };
   const args: any = { container: { resolve: (key) => services[key] } };
   try {
     Object.assign(process.env, { FERREADY_LOCAL_COMMERCE: "1", FERREADY_LOCAL_CATALOG: "1", DATABASE_URL: "postgres://local:local@remote:55433/ferready_hive" });
@@ -27,5 +28,20 @@ test("local preparation publishes only approved references and preserves existin
       { currency_code: "eur", is_default: true }, { currency_code: "cop", is_default: false },
     ] } } });
     expect(write).toHaveBeenCalledWith({ input: { products: products.map(({ id }) => ({ id, status: "published" })) } });
+    const compatible = { id: "cop-region", automatic_taxes: false, countries: [{ iso_2: "co" }], payment_providers: [] };
+    for (const incompatible of [
+      { ...compatible, automatic_taxes: true },
+      { ...compatible, countries: [{ iso_2: "us" }] },
+      { ...compatible, payment_providers: [{ id: "pp_system_default" }] },
+    ]) {
+      regions = [incompatible];
+      write.mockClear();
+      await expect(prepareLocalCommerce(args)).rejects.toThrow("Existing COP region");
+      expect(write).not.toHaveBeenCalled();
+    }
+    regions = [compatible];
+    jest.mocked(createRegionsWorkflow).mockClear();
+    await prepareLocalCommerce(args);
+    expect(createRegionsWorkflow).not.toHaveBeenCalled();
   } finally { process.env = previous; }
 });

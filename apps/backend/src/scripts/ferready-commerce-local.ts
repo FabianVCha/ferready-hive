@@ -9,7 +9,8 @@ export default async function prepareLocalCommerce({ container }: ExecArgs) {
   if (process.env.FERREADY_LOCAL_COMMERCE !== "1") throw new Error("Explicit local commerce mode is required");
   const stores = await container.resolve(Modules.STORE).listStores({}, { relations: ["supported_currencies"], take: 2 });
   const regions = await container.resolve(Modules.REGION).listRegions({ currency_code: "cop" }, { take: 2 });
-  const { data: products } = await container.resolve(ContainerRegistrationKeys.QUERY).graph({
+  const query = container.resolve(ContainerRegistrationKeys.QUERY);
+  const { data: products } = await query.graph({
     entity: "product", filters: { handle: HANDLES },
     fields: ["id", "handle", "status", "metadata", "variants.id", "variants.sku", "sales_channels.id"],
   });
@@ -21,6 +22,19 @@ export default async function prepareLocalCommerce({ container }: ExecArgs) {
         product.variants?.length !== 1 || product.variants[0]?.sku !== product.metadata.reference ||
         !(product.sales_channels as unknown as { id: string }[])?.some(({ id }) => id === store.default_sales_channel_id))) {
     throw new Error("Expected the exact approved first15 batch and one configured local store");
+  }
+  if (regions.length) {
+    const { data } = await query.graph({ entity: "region", filters: { id: regions[0].id },
+      fields: ["id", "countries.iso_2", "automatic_taxes", "payment_providers.id"],
+    });
+    const existing = data[0] as unknown as {
+      id: string; automatic_taxes: boolean; countries: { iso_2: string }[]; payment_providers: { id: string }[];
+    } | undefined;
+    if (data.length !== 1 || existing?.id !== regions[0].id || existing.automatic_taxes !== false ||
+        existing.countries?.length !== 1 || existing.countries[0].iso_2 !== "co" ||
+        !Array.isArray(existing.payment_providers) || existing.payment_providers.length !== 0) {
+      throw new Error("Existing COP region must contain only Colombia, with automatic taxes disabled and no payment providers");
+    }
   }
   const currencies = (store.supported_currencies ?? []).map(({ currency_code, is_default }) => ({ currency_code, is_default }));
   if (!currencies.some(({ currency_code }) => currency_code === "cop")) {
