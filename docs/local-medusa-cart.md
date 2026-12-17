@@ -50,9 +50,9 @@ catalog guard and the exact loopback database. Never enable it in production.
 ## Payment boundary
 
 The cart shows Medusa amounts, explicitly leaves shipping unconfigured, and
-labels its total as the products total. “Ir a pagar” remains disabled with an
-explanation until the separate gateway integration supplies a verified
-server-side redirect. The button never enables demo checkout or claims payment.
+labels its total as the products total. “Ir a pagar” is disabled by default;
+the explicit local preview described below enables a simulated redirect. The
+button never enables demo checkout or claims payment.
 
 ## Verification
 
@@ -78,5 +78,31 @@ that unavailable historical lines never acquire an invented catalog price.
   migrations, or database. A deployment without the file still works. The
   deployment workflow does not create this file yet.
 - Keep the example free of secrets. Private overlays are excluded from Git
-  and Docker build contexts. Both launch paths hold `FERREADY_CHECKOUT_MODE`
+  and Docker build contexts. Normal startup keeps `FERREADY_CHECKOUT_MODE`
   at `off`, even if an overlay specifies a different value.
+
+### Local checkout preview
+
+From the repository root, start Medusa with the existing local database:
+
+```powershell
+$env:NODE_ENV = 'development'
+$env:FERREADY_CHECKOUT_MODE = 'preview'
+node scripts/local-ferready-backend.mjs dev
+```
+
+In a separate PowerShell terminal, start the web app on loopback:
+
+```powershell
+$env:FERREADY_CHECKOUT_MODE = 'preview'
+$env:STOREFRONT_ORIGIN = 'http://localhost:8000'
+$env:MEDUSA_BACKEND_URL = 'http://127.0.0.1:9000'
+cd apps/storefront
+npm.cmd run dev -- --hostname 127.0.0.1
+```
+
+Open `http://localhost:8000/catalogo`, add two COP 10,000 units, then click
+**Ir a pagar** in the cart. The expected destination is `/checkout/prueba`,
+not Mercado Pago. The server calculates COP 20,000 from the Medusa cart.
+This run does not read `.env.pasarela`, call the provider, or mark an order
+paid. Without the explicit preview flag the regular launcher stays off.

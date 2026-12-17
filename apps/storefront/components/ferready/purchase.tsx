@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { GuestCheckout } from "./guest-checkout";
 import { cartTotal } from "@/lib/prototype.mjs";
+import { canStartCheckout, CHECKOUT_START_PATH, readCheckoutAvailability, submitCheckout, type CheckoutState } from "@/lib/checkout-start";
 import { products, money } from "./catalog";
 import { Icon, useCart } from "./shell";
 import { QuantityInput } from "./quantity-input";
@@ -17,6 +19,34 @@ export function CartView({ selection = false }: { selection?: boolean }) {
   const displayedProducts = selection ? catalog.products : products;
   const total = cartTotal(cart, products);
   const priced = commerce && commerce.items.every((item) => item.unit_price !== null);
+  const [checkoutEnabled, setCheckoutEnabled] = useState(false);
+  const [checkoutState, setCheckoutState] = useState<CheckoutState>("idle");
+  const activeCheckout = useRef<AbortController | null>(null);
+  const paying = checkoutState === "pending";
+  const canPay = canStartCheckout({ selection, enabled: checkoutEnabled, ready, busy, error, cart, commerce });
+
+  useEffect(() => {
+    if (!selection) return;
+    const controller = new AbortController();
+    fetch(CHECKOUT_START_PATH, { cache: "no-store", redirect: "error", signal: controller.signal })
+      .then(async response => response.ok && readCheckoutAvailability(await response.json()))
+      .then(enabled => { if (!controller.signal.aborted) setCheckoutEnabled(enabled); })
+      .catch(() => { if (!controller.signal.aborted) setCheckoutEnabled(false); });
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      activeCheckout.current?.abort();
+      activeCheckout.current = null;
+      setCheckoutState("idle");
+    };
+    window.addEventListener("pageshow", restore);
+    return () => {
+      controller.abort();
+      activeCheckout.current?.abort();
+      activeCheckout.current = null;
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [selection]);
+
   return (
     <div className="page-pad purchase-page">
       <div className="breadcrumb">
@@ -55,7 +85,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                   <div>
                     <h2>{item.slug}</h2>
                     <p>Esta referencia ya no está en el catálogo actual.</p>
-                    <button className="remove-item" disabled={busy} onClick={() => setQuantity(item.slug, 0)}>
+                    <button className="remove-item" disabled={busy || paying} onClick={() => setQuantity(item.slug, 0)}>
                       Eliminar
                     </button>
                   </div>
@@ -79,7 +109,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     <span>{commerce ? nativeLine?.unit_price == null ? "Precio por confirmar" : `${money(nativeLine.unit_price)} por unidad` : product.price === null ? "Precio por confirmar" : `${money(product.price)} por unidad`}</span>
                     <button
                       className="remove-item"
-                      disabled={busy}
+                      disabled={busy || paying}
                       onClick={() => setQuantity(item.slug, 0)}
                     >
                       Eliminar
@@ -87,7 +117,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                   </div>
                   <div className="cart-item-controls">
                     <strong>{commerce ? nativeLine?.total == null ? "Por confirmar" : money(nativeLine.total) : product.price === null ? "Por definir" : money(product.price * item.quantity)}</strong>
-                    <QuantityInput name={product.name} value={item.quantity} disabled={busy} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
+                    <QuantityInput name={product.name} value={item.quantity} disabled={busy || paying} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
                   </div>
                 </article>
               );
@@ -122,8 +152,13 @@ export function CartView({ selection = false }: { selection?: boolean }) {
             </div>
             {selection ? <>
               {!commerce && <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>}
-              <button className="button button-red" disabled aria-describedby={commerce ? "payment-pending" : undefined}>{commerce ? "Ir a pagar" : "Compra aún no disponible"}</button>
-              {commerce && <p id="payment-pending">La pasarela de pago aún no está conectada.</p>}
+              <button type="button" className="button button-red" disabled={!canPay || paying} aria-describedby={commerce && !checkoutEnabled ? "payment-pending" : undefined}
+                onClick={() => void submitCheckout(canPay, activeCheckout, setCheckoutState, url => window.location.assign(url))}>
+                {commerce ? "Ir a pagar" : "Compra aún no disponible"}
+              </button>
+              {commerce && !checkoutEnabled && <p id="payment-pending">La pasarela de pago aún no está conectada.</p>}
+              <span role="status">{paying ? "Iniciando el pago…" : ""}</span>
+              <span role="alert">{checkoutState === "error" ? "No pudimos iniciar el pago. Intenta de nuevo." : ""}</span>
             </> : <Link href="/checkout" className="button button-red">
               Continuar con la compra <Icon name="arrow" size={20} />
             </Link>}
