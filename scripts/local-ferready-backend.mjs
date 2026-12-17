@@ -53,14 +53,14 @@ if (command[0] === "develop") {
     // The simulator must not load the private gateway environment file.
     Object.assign(env, {
       FERREADY_CHECKOUT_MODE: "preview",
-      MERCADOPAGO_ACCESS_TOKEN: "",
+      MERCADOPAGO_ACCESS_TOKEN: "", FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: "",
       MERCADOPAGO_WEBHOOK_SECRET: "",
       MERCADOPAGO_COLLECTOR_ID: "",
     });
   } else {
     const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
     const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
-    Object.assign(env, readLocalCheckoutEnv(localCheckoutPath));
+    Object.assign(env, readLocalCheckoutEnv(localCheckoutPath, process.env.FERREADY_CHECKOUT_MODE));
   }
 }
 console.log(`Using local ferready_hive on 127.0.0.1:55433 (${process.argv[2] ?? "dev"}).`);
@@ -77,6 +77,9 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(
 function inspectLocalDatabase() {
   if (command[0] === "develop" && process.env.FERREADY_CHECKOUT_MODE === "preview" && process.env.NODE_ENV !== "development") {
     throw new Error("Checkout preview requires NODE_ENV=development");
+  }
+  if (command[0] === "develop" && process.env.FERREADY_CHECKOUT_MODE === "test" && process.env.NODE_ENV !== "development") {
+    throw new Error("Checkout test requires NODE_ENV=development");
   }
   return JSON.parse(execFileSync("docker", ["inspect", "hive-web-db"], { encoding: "utf8" }));
 }

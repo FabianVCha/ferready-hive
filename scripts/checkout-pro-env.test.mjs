@@ -22,6 +22,16 @@ test("local startup loads only checkout settings and stays off, even without an 
     const config = dotenv({ ...base, DATABASE_URL: "not-allowed", FERREADY_CHECKOUT_MODE: "live" });
     writeFileSync(path, config);
     assert.deepEqual(readLocalCheckoutEnv(path), { ...base, FERREADY_CHECKOUT_MODE: "off" });
+    assert.throws(() => readLocalCheckoutEnv(path, "test"), /Checkout test requires a TEST- access token/);
+    const key = "TEST-fixture-checkout";
+    for (const source of [{ FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: key }, { MERCADOPAGO_ACCESS_TOKEN: key }]) {
+      writeFileSync(path, dotenv({ ...base, ...source, FERREADY_CHECKOUT_MODE: "live" }));
+      assert.deepEqual(readLocalCheckoutEnv(path, "test"), {
+        FERREADY_CHECKOUT_MODE: "test", FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: key,
+        MERCADOPAGO_ACCESS_TOKEN: "", MERCADOPAGO_WEBHOOK_SECRET: "", MERCADOPAGO_COLLECTOR_ID: "",
+      });
+    }
+    writeFileSync(path, config);
     assert.equal(readFileSync(path, "utf8"), config);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -41,7 +51,7 @@ test("only the dev child receives the fixture, after the local database guard", 
     const overlay = dotenv({ ...base, DATABASE_URL: "must-not-override", FERREADY_CHECKOUT_MODE: "live" });
     const fixture = join(app, ".env.pasarela");
     writeFileSync(fixture, overlay);
-    const keys = [...Object.keys(base), "DATABASE_URL", "FERREADY_CHECKOUT_MODE"];
+    const keys = [...Object.keys(base), "DATABASE_URL", "FERREADY_CHECKOUT_MODE", "FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN"];
     const childView = `Object.fromEntries(${JSON.stringify(keys)}.map(key => [key, process.env[key]]))`;
     writeFileSync(join(cliDir, "cli.js"), `process.stdout.write(JSON.stringify(${childView}));`);
     // Stub Docker inside the scratch Node process so it never reads the real container.
@@ -71,6 +81,7 @@ test("only the dev child receives the fixture, after the local database guard", 
       assert.equal(invalidPreview.status, 1);
       assert.equal(invalidPreview.stdout, "");
       assert.match(invalidPreview.stderr, /Error: Checkout preview requires NODE_ENV=development/);
+      assert.match(invalidPreview.stderr, /^file:\/\/\/[^\r\n]+\/scripts\/local-ferready-backend\.mjs:79\r?\n    throw new Error\("Checkout preview requires NODE_ENV=development"\);\r?\n/);
       assert.equal(readFileSync(fixture, "utf8"), overlay);
     }
     const preview = launch("dev", "127.0.0.1", { NODE_ENV: "development", FERREADY_CHECKOUT_MODE: "preview" });
@@ -79,12 +90,39 @@ test("only the dev child receives the fixture, after the local database guard", 
     assert.deepEqual(JSON.parse(preview.stdout.split(/\r?\n/, 2)[1]), {
       ...database, FERREADY_CHECKOUT_MODE: "preview",
       MERCADOPAGO_ACCESS_TOKEN: "", MERCADOPAGO_WEBHOOK_SECRET: "", MERCADOPAGO_COLLECTOR_ID: "",
+      FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: "",
+    });
+    const testMode = { NODE_ENV: "development", FERREADY_CHECKOUT_MODE: "test" };
+    const missing = launch("dev", "127.0.0.1", testMode);
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.equal(missing.stdout, "");
+    assert.match(missing.stderr, /Checkout test requires a TEST- access token/);
+    const production = launch("dev", "127.0.0.1", { ...testMode, NODE_ENV: "production", FIXTURE_NO_INSPECT: "1" });
+    assert.equal(production.status, 1, production.stderr);
+    assert.match(production.stderr, /Checkout test requires NODE_ENV=development/);
+    for (const contents of [null, dotenv({ FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: "TEST-", MERCADOPAGO_ACCESS_TOKEN: "TEST-fixture-alias" })]) {
+      if (contents === null) rmSync(fixture);
+      else writeFileSync(fixture, contents);
+      const failed = launch("dev", "127.0.0.1", { ...testMode, FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: "TEST-ambient-placeholder" });
+      assert.equal(failed.status, 1, failed.stderr);
+      assert.equal(failed.stdout, "");
+      assert.match(failed.stderr, /^Error: Checkout test requires a TEST- access token in apps\/backend\/\.env\.pasarela\r?$/m);
+      if (contents !== null) assert.equal(readFileSync(fixture, "utf8"), contents);
+    }
+    const testOverlay = dotenv({ ...base, MERCADOPAGO_ACCESS_TOKEN: "TEST-fixture-checkout", FERREADY_CHECKOUT_MODE: "live" });
+    writeFileSync(fixture, testOverlay);
+    const sandbox = launch("dev", "127.0.0.1", testMode);
+    assert.equal(sandbox.status, 0, sandbox.stderr);
+    assert.equal(sandbox.stderr, "");
+    assert.deepEqual(JSON.parse(sandbox.stdout.split(/\r?\n/, 2)[1]), {
+      ...database, FERREADY_CHECKOUT_MODE: "test", FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: "TEST-fixture-checkout",
+      MERCADOPAGO_ACCESS_TOKEN: "", MERCADOPAGO_WEBHOOK_SECRET: "", MERCADOPAGO_COLLECTOR_ID: "",
     });
     const rejected = launch("dev", "0.0.0.0");
     assert.equal(rejected.status, 1);
     assert.equal(rejected.stdout, "");
     assert.match(rejected.stderr, /Error: Refusing an unexpected database listener/);
-    assert.equal(readFileSync(fixture, "utf8"), overlay);
+    assert.equal(readFileSync(fixture, "utf8"), testOverlay);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

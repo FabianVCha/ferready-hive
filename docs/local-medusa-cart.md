@@ -106,3 +106,19 @@ Open `http://localhost:8000/catalogo`, add two COP 10,000 units, then click
 not Mercado Pago. The server calculates COP 20,000 from the Medusa cart.
 This run does not read `.env.pasarela`, call the provider, or mark an order
 paid. Without the explicit preview flag the regular launcher stays off.
+
+### Hosted Mercado Pago checkout (local test)
+
+Use the same two terminals and commands as the preview, but set
+`FERREADY_CHECKOUT_MODE` to `test` in both before starting them. The backend
+terminal must be in `NODE_ENV=development`. Use the test access token in the
+private `apps/backend/.env.pasarela`, preferably under
+`FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN`. A `MERCADOPAGO_ACCESS_TOKEN` entry is
+accepted only if it passes the same `TEST-` token guard. The mode in the file
+is not used; an invalid or missing test token stops startup rather than
+falling back to preview or live.
+
+Refresh the local cart, then click **Ir a pagar**. Startup and the read-only
+availability check do not create orders. The click starts a test order through
+the Orders API using Medusa's total and opens the provider's checkout URL.
+This does not enable production payments or mark the Medusa order paid.
