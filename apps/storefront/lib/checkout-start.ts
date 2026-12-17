@@ -1,18 +1,17 @@
 import type { CommerceCart } from "./commerce-cart";
 
-type CheckoutMode = "preview" | "test";
+type CheckoutMode = "mercadopago";
 type CheckoutStart = { mode: CheckoutMode; checkout_url: string; total: number; currency: "COP" };
 export type CheckoutState = "idle" | "pending" | "error";
 
 export const CHECKOUT_START_PATH = "/api/checkout/start";
-const PREVIEW_PATH = "/checkout/prueba";
 // Keep the handoff allowlist aligned with the backend Mercado Pago Orders client.
-const testHosts = new Set([
+const mercadoPagoHosts = new Set([
   "www.mercadopago.com.co", "www.mercadopago.com", "sandbox.mercadopago.com.co", "sandbox.mercadopago.com",
 ]);
 
-export function resolveCheckoutMode(runtime: string | undefined, mode: string | undefined, demo: boolean, approvedCatalog: boolean) {
-  return runtime === "development" && !demo && approvedCatalog && (mode === "preview" || mode === "test") ? mode : null;
+export function resolveCheckoutMode(runtime: string | undefined, mode: string | undefined, demo: boolean, approvedCatalog: boolean): CheckoutMode | null {
+  return runtime === "development" && !demo && approvedCatalog && mode === "mercadopago" ? mode : null;
 }
 
 function record(value: unknown) {
@@ -32,11 +31,10 @@ function parseCheckoutStart(value: unknown): CheckoutStart | null {
   if (!data) return null;
   const { mode, checkout_url, total, currency } = data;
   if (!positiveInteger(total) || currency !== "COP" || typeof checkout_url !== "string") return null;
-  if (mode === "preview" && checkout_url === PREVIEW_PATH) return { mode, checkout_url, total, currency };
-  if (mode !== "test") return null;
+  if (mode !== "mercadopago") return null;
   try {
     const url = new URL(checkout_url);
-    if (url.protocol === "https:" && testHosts.has(url.hostname) && !url.port && !url.username && !url.password) {
+    if (url.protocol === "https:" && mercadoPagoHosts.has(url.hostname) && !url.port && !url.username && !url.password) {
       return { mode, checkout_url: url.href, total, currency };
     }
   } catch { /* Invalid destination. */ }
