@@ -7,7 +7,7 @@ import { isDemoEnabled } from "@/lib/prototype.mjs";
 export const dynamic = "force-dynamic";
 
 function configuredMode() {
-  return resolveCheckoutMode(process.env.NODE_ENV, process.env.FERREADY_CHECKOUT_MODE,
+  return resolveCheckoutMode(process.env.NODE_ENV,
     isDemoEnabled(process.env.FERREADY_DEMO), usesApprovedCatalog);
 }
 

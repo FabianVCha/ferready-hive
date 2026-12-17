@@ -10,8 +10,8 @@ const mercadoPagoHosts = new Set([
   "www.mercadopago.com.co", "www.mercadopago.com", "sandbox.mercadopago.com.co", "sandbox.mercadopago.com",
 ]);
 
-export function resolveCheckoutMode(runtime: string | undefined, mode: string | undefined, demo: boolean, approvedCatalog: boolean): CheckoutMode | null {
-  return runtime === "development" && !demo && approvedCatalog && mode === "mercadopago" ? mode : null;
+export function resolveCheckoutMode(runtime: string | undefined, demo: boolean, approvedCatalog: boolean): CheckoutMode | null {
+  return runtime === "development" && !demo && approvedCatalog ? "mercadopago" : null;
 }
 
 function record(value: unknown) {
@@ -45,6 +45,13 @@ function json(data: object, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+function localBackendOrigin(backend: string): string | null {
+  const url = URL.parse(backend);
+  if (!url || url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  return url.origin;
+}
+
 function backendRequest(backend: string, method: "GET" | "POST", mode: CheckoutMode, send: typeof fetch, token?: string) {
   return send(`${backend.replace(/\/$/, "")}/checkout/start`, {
     method, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
@@ -53,9 +60,10 @@ function backendRequest(backend: string, method: "GET" | "POST", mode: CheckoutM
 }
 
 export async function checkoutAvailability(mode: CheckoutMode | null, backend: string, send = fetch) {
-  if (mode) {
+  const origin = localBackendOrigin(backend);
+  if (mode && origin) {
     try {
-      const response = await backendRequest(backend, "GET", mode, send);
+      const response = await backendRequest(origin, "GET", mode, send);
       if (response.ok) return json({ enabled: readCheckoutAvailability(await response.json()) });
     } catch { /* Fail closed without exposing upstream details. */ }
   }
@@ -82,14 +90,15 @@ export async function checkoutStart(request: Request, options: {
   readToken: () => Promise<string | undefined>;
 }, send = fetch) {
   const message = "No pudimos iniciar el pago. Intenta de nuevo.";
-  if (!options.mode) return json({ message }, 404);
+  const backend = localBackendOrigin(options.backend);
+  if (!options.mode || !backend) return json({ message }, 404);
   if (!options.origin || request.headers.get("origin") !== options.origin) return json({ message }, 403);
   try {
     const token = await options.readToken();
     if (!token || !/^[a-f0-9]{64}$/.test(token)) return json({ message }, 401);
     if (!(await hasEmptyPayload(request))) return json({ message }, 400);
 
-    const response = await backendRequest(options.backend, "POST", options.mode, send, token);
+    const response = await backendRequest(backend, "POST", options.mode, send, token);
     if (!response.ok) return json({ message }, response.status >= 400 && response.status < 500 ? response.status : 503);
     const result = parseCheckoutStart(await response.json().catch(() => null));
     return result?.mode === options.mode ? json(result) : json({ message }, 502);

@@ -49,19 +49,9 @@ const env = {
   ...(mode ? { FERREADY_CATALOG_MODE: mode, FERREADY_CATALOG_REVIEWED: process.argv[3] ?? "" } : {}),
 };
 if (command[0] === "develop") {
-  const checkoutMode = process.env.FERREADY_CHECKOUT_MODE;
-  if (checkoutMode === "mercadopago") {
-    const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
-    const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
-    Object.assign(env, readLocalCheckoutEnv(localCheckoutPath, checkoutMode));
-    env.HOST = "127.0.0.1";
-  } else {
-    if (checkoutMode === "preview" || checkoutMode === "test") console.warn(`Checkout mode "${checkoutMode}" was removed; checkout remains off.`);
-
-    const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
-    const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
-    Object.assign(env, readLocalCheckoutEnv(localCheckoutPath, process.env.FERREADY_CHECKOUT_MODE));
-  }
+  const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
+  const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
+  Object.assign(env, readLocalCheckoutEnv(localCheckoutPath, process.env.NODE_ENV));
 }
 console.log(`Using local ferready_hive on 127.0.0.1:55433 (${process.argv[2] ?? "dev"}).`);
 const cli = fileURLToPath(new URL("../apps/backend/node_modules/@medusajs/cli/cli.js", import.meta.url));
@@ -75,11 +65,6 @@ child.on("error", () => { console.error("Unable to start the local Medusa CLI.")
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 
 function inspectLocalDatabase() {
-  const hosted = command[0] === "develop" && process.env.FERREADY_CHECKOUT_MODE === "mercadopago";
-  if (hosted && process.env.NODE_ENV !== "development") {
-    throw new Error("Checkout mercadopago requires NODE_ENV=development");
-  }
-
   // The DB binding is checked by the caller before any checkout configuration is read.
   return JSON.parse(execFileSync("docker", ["inspect", "hive-web-db"], { encoding: "utf8" }));
 }

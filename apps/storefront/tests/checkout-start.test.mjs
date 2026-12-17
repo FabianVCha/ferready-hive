@@ -5,7 +5,7 @@ import {
 } from '../lib/checkout-start.ts';
 
 const origin = 'http://storefront.example.test';
-const backend = 'http://backend.example.test';
+const backend = 'http://127.0.0.1:9000';
 const token = '1'.repeat(64);
 const hosted = {
   mode: 'mercadopago', checkout_url: 'https://www.mercadopago.com.co/checkout/v1/redirect?order_id=order-fixture',
@@ -16,28 +16,26 @@ const post = ({ from = origin, body, query = '' } = {}) => new Request(`${origin
 });
 const options = { mode: 'mercadopago', backend, origin, readToken: async () => token };
 
-test('availability is development-only, opt-in and excluded from the demo or alternate catalog', async () => {
-  for (const [runtime, value, demo, approved, expected] of [
-    ['development', 'mercadopago', false, true, 'mercadopago'],
-    ['production', 'mercadopago', false, true, null], ['test', 'mercadopago', false, true, null],
-    ['development', undefined, false, true, null], ['development', 'mercadopago', true, true, null],
-    ['development', 'mercadopago', false, false, null],
-  ]) assert.equal(resolveCheckoutMode(runtime, value, demo, approved), expected);
+test('the storefront can discover local checkout without its own switch, but cannot enable it in production or demo', async () => {
+  for (const [runtime, demo, approved, expected] of [
+    ['development', false, true, 'mercadopago'],
+    ['production', false, true, null], ['test', false, true, null],
+    ['development', true, true, null], ['development', false, false, null],
+  ]) assert.equal(resolveCheckoutMode(runtime, demo, approved), expected);
 });
 
-test('legacy preview, test and off modes never read ownership or contact Medusa', async () => {
+test('an unavailable or non-local checkout never reads ownership or contacts Medusa', async () => {
   let calls = 0;
   const neverSend = () => { calls += 1; return Response.json({ enabled: true }); };
   let tokenReads = 0;
   const readToken = async () => { tokenReads += 1; return token; };
-  for (const legacy of ['preview', 'test', 'off']) {
-    const mode = resolveCheckoutMode('development', legacy, false, true);
-    const disabled = await checkoutAvailability(mode, backend, neverSend);
-    assert.equal(disabled.status, 200, legacy);
-    assert.deepEqual(await disabled.json(), { enabled: false }, legacy);
-    const start = await checkoutStart(post(), { ...options, mode, readToken }, neverSend);
-    assert.equal(start.status, 404, legacy);
-    assert.equal(start.headers.get('set-cookie'), null, legacy);
+  for (const [mode, url] of [[null, backend], [options.mode, 'http://backend.example.test'], [options.mode, 'http://localhost:9000@backend.example.test']]) {
+    const disabled = await checkoutAvailability(mode, url, neverSend);
+    assert.equal(disabled.status, 200);
+    assert.deepEqual(await disabled.json(), { enabled: false });
+    const start = await checkoutStart(post(), { ...options, mode, backend: url, readToken }, neverSend);
+    assert.equal(start.status, 404);
+    assert.equal(start.headers.get('set-cookie'), null);
   }
   assert.equal(tokenReads, 0);
   assert.equal(calls, 0, 'disabled checkout must not contact Medusa');
@@ -65,6 +63,22 @@ test('GET is anonymous, no-store and returns only a strict boolean', async () =>
     assert.equal(result.headers.get('set-cookie'), null);
     assert.deepEqual(await result.json(), { enabled });
   }
+});
+
+test('uses the normalized loopback origin for availability and checkout start', async () => {
+  const loopback = 'http://LOCALHOST:9000';
+  const calls = [];
+  const send = (url, init) => {
+    assert.equal(url, 'http://localhost:9000/checkout/start');
+    calls.push(init.method);
+    return Response.json(init.method === 'GET' ? { enabled: true } : hosted);
+  };
+  const availability = await checkoutAvailability(options.mode, loopback, send);
+  const started = await checkoutStart(post(), { ...options, backend: loopback }, send);
+  assert.deepEqual(await availability.json(), { enabled: true });
+  assert.equal(started.status, 200);
+  assert.deepEqual(await started.json(), hosted);
+  assert.deepEqual(calls, ['GET', 'POST']);
 });
 
 test('POST rejects other origins, missing or malformed ownership and all supplied cart fields', async () => {

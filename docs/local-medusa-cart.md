@@ -78,28 +78,29 @@ that unavailable historical lines never acquire an invented catalog price.
   migrations, or database. A deployment without the file still works. The
   deployment workflow does not create this file yet.
 - Keep the example free of secrets. Private overlays are excluded from Git
-  and Docker build contexts. Normal startup keeps `FERREADY_CHECKOUT_MODE`
-  at `off`, even if an overlay specifies a different value.
+  and Docker build contexts. The VPS still keeps checkout off. For local
+  development the private backend file is the only checkout switch.
 
 ### Hosted Mercado Pago checkout (local development)
 
-Set `MERCADOPAGO_ACCESS_TOKEN` in the private `apps/backend/.env.pasarela`.
-Choose the credential for the environment you intend to use; the application
-does not select an environment from the token prefix. A production credential
-can result in a real charge if the buyer completes payment.
+In the private `apps/backend/.env.pasarela`, set `FERREADY_CHECKOUT_MODE=live`
+(or `prod`) and keep `MERCADOPAGO_ACCESS_TOKEN` there. Use `off` or leave the
+mode unset to disable checkout. The storefront discovers availability from
+the local backend and does not need a mode variable or the token.
+
+The two aliases select the same Mercado Pago integration. The credential
+determines the provider environment: a production credential can result in a
+real charge if the buyer completes payment.
 
 From the repository root, start Medusa with the existing local database:
 
 ```powershell
-$env:NODE_ENV = 'development'
-$env:FERREADY_CHECKOUT_MODE = 'mercadopago'
 node scripts/local-ferready-backend.mjs dev
 ```
 
 In a separate PowerShell terminal, start the web app on loopback:
 
 ```powershell
-$env:FERREADY_CHECKOUT_MODE = 'mercadopago'
 $env:STOREFRONT_ORIGIN = 'http://localhost:8000'
 $env:MEDUSA_BACKEND_URL = 'http://127.0.0.1:9000'
 cd apps/storefront
