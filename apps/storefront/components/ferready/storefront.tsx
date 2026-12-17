@@ -16,7 +16,7 @@ import { useCatalogRouteReady } from "./route-motion";
 
 export function ProductCard({ product, catalog = false }: { product: DisplayProduct; catalog?: boolean }) {
   const { add, ready } = useCart();
-  const { informational } = useVisualCatalog();
+  const { informational, commerce } = useVisualCatalog();
   const title = catalog ? product.cardTitle ?? product.name : product.name;
   return (
     <article className="product-card">
@@ -41,7 +41,7 @@ export function ProductCard({ product, catalog = false }: { product: DisplayProd
           {Object.values(product.specs).slice(0, 2).join(" · ")}
         </p>
         <div className="product-price-row">
-          <span className={informational ? "quote-status" : undefined}>{informational ? "Precio y disponibilidad por confirmar" : product.price === null ? "Precio por confirmar" : money(product.price)}</span>
+          <span className={informational && !commerce ? "quote-status" : undefined}>{informational && !commerce ? "Precio y disponibilidad por confirmar" : product.price === null ? "Precio por confirmar" : money(product.price)}</span>
           {!informational && product.price !== null && <AddButton
             disabled={!ready}
             className="quick-add"
@@ -473,9 +473,10 @@ export function CatalogView({ category = "" }: { category?: string }) {
   );
 }
 
-export function ProductView({ product }: { product: DisplayProduct }) {
+export function ProductView({ product: initialProduct }: { product: DisplayProduct }) {
   const { add, ready, eligibleSlugs } = useCart();
-  const { products, informational } = useVisualCatalog();
+  const { products, informational, commerce } = useVisualCatalog();
+  const product = products.find(({ slug }) => slug === initialProduct.slug) ?? initialProduct;
   const [quantity, setQuantity] = useState(1);
   const [zone, setZone] = useState("Bogotá");
   const [topic, setTopic] = useState<ProductTopic>("project");
@@ -506,8 +507,8 @@ export function ProductView({ product }: { product: DisplayProduct }) {
               Ver ficha técnica <Icon name="arrow" />
             </a>
             <p>Código {product.reference} · Modelo {product.model}</p>
-            <p className="detail-price">Precio por confirmar</p>
-            <p>Precio y disponibilidad por confirmar. Sin compra en línea.</p>
+            <p className="detail-price">{commerce && product.price !== null ? money(product.price) : "Precio por confirmar"}</p>
+            <p>{commerce ? "Precio de Medusa en COP. Pago pendiente de conexión." : "Precio y disponibilidad por confirmar. Sin compra en línea."}</p>
             {!eligibleSlugs.includes(product.slug)
               ? <p>Ficha informativa. Selección para cotización pendiente de habilitar.</p>
               : <PendingPriceAdd slug={product.slug} />}

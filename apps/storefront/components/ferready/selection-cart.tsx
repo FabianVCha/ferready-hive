@@ -6,7 +6,7 @@ import { CartView } from "./purchase";
 import { useState } from "react";
 
 export function PendingPriceAdd({ slug }: { slug: string }) {
-  const { cart, ready, busy, saveSelection } = useCart();
+  const { cart, ready, busy, saveSelection, commerce } = useCart();
   const [quantity, setQuantity] = useState(1);
   const current = cart.find((item) => item.slug === slug)?.quantity ?? 0;
   return <>
@@ -21,7 +21,7 @@ export function PendingPriceAdd({ slug }: { slug: string }) {
         {busy ? "Guardando…" : "Añadir al carrito"}
       </button>
     </div>
-    <p>Guardamos tu selección, no un pedido. No reserva existencias ni permite pagos.</p>
+    <p>{commerce ? "Guardamos tu carrito en Medusa. La pasarela de pago aún no está conectada." : "Guardamos tu selección, no un pedido. No reserva existencias ni permite pagos."}</p>
     {current > 0 && <Link href="/carrito" className="text-link">Ver carrito ({current}) <Icon name="arrow" /></Link>}
   </>;
 }

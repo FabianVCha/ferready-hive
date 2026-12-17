@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useVisualCatalog } from "./catalog-context";
+import { money } from "./catalog";
 import { ProductFigure } from "./product-figure";
 import "./project-home.css";
 
@@ -36,7 +37,7 @@ function homeProductName(product: { reference?: string; name: string }) {
 
 /** The approved home composition reads the existing inventory, never preview fixtures. */
 export function ProjectHome() {
-  const { products } = useVisualCatalog();
+  const { products, commerce } = useVisualCatalog();
   const [selected, setSelected] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const scene = useRef<HTMLDivElement>(null);
@@ -116,7 +117,7 @@ export function ProjectHome() {
         <h1 id="client-title">Manos a<br />la obra.</h1>
         <p>Somos Ferready. Herramientas, materiales y accesorios para construir, reparar y darle forma a tu próximo proyecto.</p>
         <Link className="client-action" href="/catalogo">Explorar el catálogo</Link>
-        <p className="client-selection-note">Explora referencias y guarda tu selección. Precio y disponibilidad por confirmar.</p>
+        <p className="client-selection-note">{commerce ? "Explora productos y guarda tu carrito. Precios en COP calculados por Medusa." : "Explora referencias y guarda tu selección. Precio y disponibilidad por confirmar."}</p>
         <a className="client-company-link" href="#empresa">Conoce Ferready</a>
       </div>
       {current && <div className="client-showroom" ref={scene} data-idle={running ? "running" : "paused"} data-motion={pointer ? "pointer" : "keyboard"}
@@ -149,7 +150,7 @@ export function ProjectHome() {
     </section>
     <section className="client-selection" aria-labelledby="selection-title">
       <div className="client-section-heading"><h2 id="selection-title">Un buen comienzo.</h2><Link href="/catalogo">Ver todas las referencias</Link></div>
-      <div className="client-selection-grid">{selection.map(product => <Link href={`/p/${product.slug}`} key={product.slug} aria-label={`Conocer ${product.name}`}><div><img src={product.image} alt={product.name} width="500" height="500" /></div><span>{product.brand}</span><h3>{homeProductName(product)}</h3><p>Conocer el producto</p></Link>)}</div>
+      <div className="client-selection-grid">{selection.map(product => <Link href={`/p/${product.slug}`} key={product.slug} aria-label={`Conocer ${product.name}`}><div><img src={product.image} alt={product.name} width="500" height="500" /></div><span>{product.brand}</span><h3>{homeProductName(product)}</h3><p>{commerce && product.price !== null ? money(product.price) : "Conocer el producto"}</p></Link>)}</div>
     </section>
     <section className="client-coverage" id="cobertura" aria-labelledby="coverage-title"><div><h2 id="coverage-title">Cerca de<br />tu proyecto.</h2><p>Prepara tu selección con las referencias que necesitas.</p><p>Precio, disponibilidad y condiciones de entrega por confirmar.</p><Link href="/catalogo">Ver catálogo</Link></div><ul className="client-places" aria-label="Ciudades de cobertura"><li>Bogotá</li><li>Soacha</li><li>Chía</li></ul></section>
     <section className="client-socials" aria-labelledby="socials-title">

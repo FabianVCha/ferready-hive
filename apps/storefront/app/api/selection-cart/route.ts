@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { isDemoEnabled } from "@/lib/prototype.mjs";
 import { approvedCatalog } from "@/lib/approved-catalog";
+import { parseCommerceCart } from "@/lib/commerce-cart";
 
 export const dynamic = "force-dynamic";
 const COOKIE = "ferready-selection";
@@ -36,10 +37,12 @@ async function proxy(request: NextRequest) {
     });
     const data = await response.json();
     if (data.checkout_allowed !== false || !Array.isArray(data.items)) throw new Error("Invalid selection response");
+    const commerce = parseCommerceCart(data, [...allowedSlugs]);
     const result = NextResponse.json({
-      pricing_status: "pending",
+      ...(commerce ? { mode: commerce.mode, prices: commerce.prices, totals: commerce.totals } : {}),
+      pricing_status: commerce ? "medusa" : "pending",
       checkout_allowed: false,
-      items: data.items.flatMap((line: { slug?: unknown; quantity?: unknown } | null) =>
+      items: commerce ? commerce.items : data.items.flatMap((line: { slug?: unknown; quantity?: unknown } | null) =>
         line && typeof line.slug === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(line.slug) &&
         typeof line.quantity === "number" && Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= 20
           ? [{ slug: line.slug, quantity: line.quantity }] : []),

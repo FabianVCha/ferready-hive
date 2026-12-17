@@ -12,10 +12,11 @@ import { ThermalReceipt } from "./thermal-receipt";
 import "./thermal-receipt.css";
 
 export function CartView({ selection = false }: { selection?: boolean }) {
-  const { cart, ready, busy, error, setQuantity } = useCart();
+  const { cart, ready, busy, error, setQuantity, commerce } = useCart();
   const catalog = useVisualCatalog();
   const displayedProducts = selection ? catalog.products : products;
   const total = cartTotal(cart, products);
+  const priced = commerce && commerce.items.every((item) => item.unit_price !== null);
   return (
     <div className="page-pad purchase-page">
       <div className="breadcrumb">
@@ -48,6 +49,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
           <div className="cart-items">
             {cart.map((item) => {
               const product = displayedProducts.find((p) => p.slug === item.slug);
+              const nativeLine = commerce?.items.find((line) => line.slug === item.slug);
               if (!product) return selection ? (
                 <article className="cart-item" key={item.slug}>
                   <div>
@@ -74,7 +76,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     <h2>
                       <Link href={`/p/${item.slug}`}>{product.name}</Link>
                     </h2>
-                    <span>{product.price === null ? "Precio por confirmar" : `${money(product.price)} por unidad`}</span>
+                    <span>{commerce ? nativeLine?.unit_price == null ? "Precio por confirmar" : `${money(nativeLine.unit_price)} por unidad` : product.price === null ? "Precio por confirmar" : `${money(product.price)} por unidad`}</span>
                     <button
                       className="remove-item"
                       disabled={busy}
@@ -84,7 +86,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     </button>
                   </div>
                   <div className="cart-item-controls">
-                    <strong>{product.price === null ? "Por definir" : money(product.price * item.quantity)}</strong>
+                    <strong>{commerce ? nativeLine?.total == null ? "Por confirmar" : money(nativeLine.total) : product.price === null ? "Por definir" : money(product.price * item.quantity)}</strong>
                     <QuantityInput name={product.name} value={item.quantity} disabled={busy} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
                   </div>
                 </article>
@@ -99,34 +101,36 @@ export function CartView({ selection = false }: { selection?: boolean }) {
             </div>
           </div>
           <aside className="order-summary">
-            <h2>{selection ? "Resumen de tu selección" : "Resumen de tu compra"}</h2>
+            <h2>{selection && !commerce ? "Resumen de tu selección" : "Resumen de tu compra"}</h2>
             <div className="summary-row">
               <span>
                 Productos ({cart.reduce((n, p) => n + p.quantity, 0)})
               </span>
-              <span>{selection ? "Por definir" : money(total)}</span>
+              <span>{commerce ? priced ? money(commerce.totals.subtotal) : "Por confirmar" : selection ? "Por definir" : money(total)}</span>
             </div>
             <div className="summary-row">
               <span>{selection ? "Envío" : "Envío estimado a Bogotá"}</span>
               <span>{selection ? "Por confirmar" : money(12000)}</span>
             </div>
+            {commerce && <div className="summary-row"><span>Impuestos calculados</span><span>{money(commerce.totals.tax_total)}</span></div>}
             <p className="summary-note">
-              {selection ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Podrás elegir la zona en el siguiente paso."}
+              {commerce ? priced ? "Importes calculados por Medusa. El envío está pendiente de definir." : "Hay referencias sin precio disponible. Retíralas para obtener un total completo." : selection ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Podrás elegir la zona en el siguiente paso."}
             </p>
             <div className="summary-total">
-              <span>Total estimado</span>
-              <strong>{selection ? "Por definir" : money(total + 12000)}</strong>
+              <span>{commerce ? "Total de productos" : "Total estimado"}</span>
+              <strong>{commerce ? priced ? money(commerce.totals.total) : "Por confirmar" : selection ? "Por definir" : money(total + 12000)}</strong>
             </div>
             {selection ? <>
-              <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>
-              <button className="button button-red" disabled>Compra aún no disponible</button>
+              {!commerce && <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>}
+              <button className="button button-red" disabled aria-describedby={commerce ? "payment-pending" : undefined}>{commerce ? "Ir a pagar" : "Compra aún no disponible"}</button>
+              {commerce && <p id="payment-pending">La pasarela de pago aún no está conectada.</p>}
             </> : <Link href="/checkout" className="button button-red">
               Continuar con la compra <Icon name="arrow" size={20} />
             </Link>}
             <p className="demo-note">
-              {selection ? "No es un pedido ni una reserva; no se realizará ningún cobro." : "Compra simulada. No se realizará ningún cobro."}
+              {commerce ? "Carrito guardado. No se ha creado un pedido ni realizado un cobro." : selection ? "No es un pedido ni una reserva; no se realizará ningún cobro." : "Compra simulada. No se realizará ningún cobro."}
             </p>
-            {selection && <section id="resumen-seleccion" className="thermal-result" aria-label="Resumen de selección">
+            {selection && !commerce && <section id="resumen-seleccion" className="thermal-result" aria-label="Resumen de selección">
               <ThermalReceipt mode="selection" items={cart.flatMap(item => {
                 const product = displayedProducts.find(p => p.slug === item.slug);
                 return product ? [{ slug: item.slug, name: product.name, quantity: item.quantity }] : [];

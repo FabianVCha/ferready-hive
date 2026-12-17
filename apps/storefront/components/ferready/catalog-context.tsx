@@ -23,6 +23,7 @@ export type VisualCatalog = {
   categories: DisplayCategory[];
   objectives: Objective[];
   informational: boolean;
+  commerce?: boolean;
 };
 const CatalogContext = createContext<VisualCatalog>({ products, categories, objectives, informational: false });
 export function VisualCatalogProvider({ catalog, children }: { catalog: VisualCatalog; children: ReactNode }) {

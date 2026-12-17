@@ -12,6 +12,7 @@ import { RouteMotion } from "./route-motion";
 import { storefront } from "@/data/storefront.mjs";
 import type { CSSProperties } from "react";
 import { VisualCatalogProvider, type VisualCatalog } from "./catalog-context";
+import { parseCommerceCart, overlayPrices, type CommerceCart } from "@/lib/commerce-cart";
 
 export function Icon({ name, size = 22 }: { name: string; size?: number }) {
   const paths: Record<string, React.ReactNode> = {
@@ -80,6 +81,7 @@ export function Icon({ name, size = 22 }: { name: string; size?: number }) {
 }
 
 type CartContextValue = {
+  commerce: CommerceCart | null;
   cart: CartItem[];
   ready: boolean;
   busy: boolean;
@@ -113,6 +115,7 @@ function Brand({ dark = false, showMark = false }: { dark?: boolean; showMark?: 
 }
 
 export function DemoShell({ children, informational = false, approvedCategories = [], visualCatalog }: { children: React.ReactNode; informational?: boolean; approvedCategories?: { handle: string; name: string }[]; visualCatalog?: VisualCatalog }) {
+  const [commerce, setCommerce] = useState<CommerceCart | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -185,6 +188,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (version !== requestVersion.current) return;
+      setCommerce(parseCommerceCart(data, visualCatalog?.products.map(({ slug }) => slug) ?? []));
       setCart(data.items);
       setEligibleSlugs(data.eligible_slugs ?? []);
       setCartError(null);
@@ -208,9 +212,11 @@ export function DemoShell({ children, informational = false, approvedCategories 
       });
       if (!response.ok) throw new Error();
       const data = await response.json();
+      const native = parseCommerceCart(data, visualCatalog?.products.map(({ slug }) => slug) ?? []);
+      setCommerce(native);
       setCart(data.items);
       setEligibleSlugs(data.eligible_slugs ?? []);
-      setToast(quantity > 0 ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Producto eliminado del carrito.");
+      setToast(quantity > 0 ? native ? "Carrito actualizado." : "Carrito guardado. Precio y disponibilidad por confirmar." : "Producto eliminado del carrito.");
       const channel = new BroadcastChannel("ferready-selection");
       channel.postMessage("updated");
       channel.close();
@@ -256,7 +262,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
   };
   return (
     <CartContext.Provider
-      value={{ cart, ready, busy, eligibleSlugs, error, retry: () => { void loadSelection(); }, saveSelection, setQuantity, add, addSelection, clear: () => { if (!informational) setCart([]); } }}
+      value={{ commerce, cart, ready, busy, eligibleSlugs, error, retry: () => { void loadSelection(); }, saveSelection, setQuantity, add, addSelection, clear: () => { if (!informational) setCart([]); } }}
     >
       <div className="ferready campaign-theme neutral-template" style={Object.fromEntries(Object.entries(storefront.tokens).map(([key, value]) => [`--template-${key}`, value])) as CSSProperties}>
         <a className="skip-link" href="#contenido">
@@ -264,7 +270,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
         </a>
         <div className="announcement">
           <span>
-            <Icon name="truck" size={17} /> {informational ? "Catálogo informativo · sin compra en línea" : "Tienda de demostración."}
+             <Icon name="truck" size={17} /> {commerce ? "Carrito local · pago pendiente de conexión" : informational ? "Catálogo informativo · sin compra en línea" : "Tienda de demostración."}
           </span>
           <span>
             Bogotá y alrededores <Icon name="pin" size={15} />
@@ -333,7 +339,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
         </nav>
         <main id="contenido" className="fr-main">
           {informational && cartError && !projectHome && (!browsingCatalog || cartError.operation === "save") && <div className="page-pad selection-error" role="alert"><p>{error}</p><button className="text-link" style={{ minHeight: 44, paddingBlock: 8 }} onClick={() => { void loadSelection(); }}>Reintentar conexión</button></div>}
-          <RouteMotion>{visualCatalog ? <VisualCatalogProvider catalog={visualCatalog}>{children}</VisualCatalogProvider> : children}</RouteMotion>
+          <RouteMotion>{visualCatalog ? <VisualCatalogProvider catalog={commerce ? { ...visualCatalog, commerce: true, products: overlayPrices(visualCatalog.products, commerce.prices) } : visualCatalog}>{children}</VisualCatalogProvider> : children}</RouteMotion>
         </main>
         <footer className="fr-footer">
           <div className="footer-top">
@@ -364,7 +370,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
                 {informational ? projectHome ? "Catálogo de herramientas y accesorios." : "Catálogo aprobado." : "Plantilla de demostración."}
                 <br />{informational ? projectHome ? "Selección sin pago en línea." : "Sin compra en línea." : "Personaliza tu información."}
               </p>
-              <span>{informational ? "Precio y disponibilidad por confirmar." : "Precios en pesos colombianos."}</span>
+              <span>{commerce ? "Precios en pesos colombianos · entorno local." : informational ? "Precio y disponibilidad por confirmar." : "Precios en pesos colombianos."}</span>
             </div>
           </div>
           <div className="footer-bottom">
