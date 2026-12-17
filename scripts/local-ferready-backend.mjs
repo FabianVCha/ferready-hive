@@ -48,6 +48,11 @@ const env = {
   FERREADY_LOCAL_COMMERCE: "1",
   ...(mode ? { FERREADY_CATALOG_MODE: mode, FERREADY_CATALOG_REVIEWED: process.argv[3] ?? "" } : {}),
 };
+if (command[0] === "develop") {
+  const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
+  const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
+  Object.assign(env, readLocalCheckoutEnv(localCheckoutPath));
+}
 console.log(`Using local ferready_hive on 127.0.0.1:55433 (${process.argv[2] ?? "dev"}).`);
 const cli = fileURLToPath(new URL("../apps/backend/node_modules/@medusajs/cli/cli.js", import.meta.url));
 const child = spawn(process.execPath, [cli, ...command], {

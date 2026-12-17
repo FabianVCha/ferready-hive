@@ -66,3 +66,17 @@ checks the real Medusa database, not only mocked workflow results.
 fixture: run it through `browser_run_code`'s `filename` parameter. It verifies
 that cart-line unit prices remain authoritative if catalog prices change, and
 that unavailable historical lines never acquire an invented catalog price.
+
+## Checkout configuration (payments remain off)
+
+- Local: the repository launcher (`node scripts/local-ferready-backend.mjs dev`)
+  reads `apps/backend/.env.pasarela` when present and passes the four Checkout
+  Pro connection settings only to the Medusa process. The regular Medusa
+  environment and the local catalog guard remain separate.
+- VPS: place the private `infra/production/.env.pasarela` beside the Compose file.
+  Compose 2.24 or newer loads it for `backend` only, not the storefront,
+  migrations, or database. A deployment without the file still works. The
+  deployment workflow does not create this file yet.
+- Keep the example free of secrets. Private overlays are excluded from Git
+  and Docker build contexts. Both launch paths hold `FERREADY_CHECKOUT_MODE`
+  at `off`, even if an overlay specifies a different value.

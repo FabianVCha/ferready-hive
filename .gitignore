@@ -5,6 +5,8 @@ infra/.env
 .env
 .env.local
 .env.*.local
+.env.pasarela
+.env.pasarela.tmp.*
 node_modules/
 .next/
 .medusa/
