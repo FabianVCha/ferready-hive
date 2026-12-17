@@ -47,12 +47,13 @@ test("only the dev child receives the fixture, after the local database guard", 
     // Stub Docker inside the scratch Node process so it never reads the real container.
     writeFileSync(join(scratch, "fake-docker.cjs"), `delete process.env.NODE_OPTIONS;
       require('node:child_process').execFileSync = () => {
+        if (process.env.FIXTURE_NO_INSPECT) throw Error('Unexpected Docker inspection');
         if (process.env.MERCADOPAGO_ACCESS_TOKEN) throw Error('Overlay leaked to launcher');
         return JSON.stringify([{NetworkSettings:{Ports:{'5432/tcp':[{HostIp:process.env.FIXTURE_IP,HostPort:'55433'}]}},Config:{Env:['POSTGRES_USER=fixture','POSTGRES_PASSWORD=fake']}}]);
       }; require('node:module').syncBuiltinESMExports();`);
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(SystemRoot|windir|TEMP|TMP|HOME|USERPROFILE)$/i.test(key)));
-    const launch = (command, ip = "127.0.0.1") => spawnSync(process.execPath, ["scripts/local-ferready-backend.mjs", command], {
-      cwd: scratch, encoding: "utf8", env: { ...env, NODE_OPTIONS: "--require ./fake-docker.cjs", FIXTURE_IP: ip },
+    const launch = (command, ip = "127.0.0.1", extra = {}) => spawnSync(process.execPath, ["scripts/local-ferready-backend.mjs", command], {
+      cwd: scratch, encoding: "utf8", env: { ...env, NODE_OPTIONS: "--require ./fake-docker.cjs", FIXTURE_IP: ip, ...extra },
     });
     const database = { DATABASE_URL: "postgres://fixture:fake@127.0.0.1:55433/ferready_hive" };
     for (const [command, expected] of [["dev", { ...base, ...database, FERREADY_CHECKOUT_MODE: "off" }], ["migrate", database]]) {
@@ -63,6 +64,22 @@ test("only the dev child receives the fixture, after the local database guard", 
       assert.equal(notice, `Using local ferready_hive on 127.0.0.1:55433 (${command}).`);
       assert.deepEqual(JSON.parse(child), expected);
     }
+    for (const nodeEnv of [{}, { NODE_ENV: "production" }]) {
+      const invalidPreview = launch("dev", "127.0.0.1", {
+        ...nodeEnv, FERREADY_CHECKOUT_MODE: "preview", FIXTURE_NO_INSPECT: "1",
+      });
+      assert.equal(invalidPreview.status, 1);
+      assert.equal(invalidPreview.stdout, "");
+      assert.match(invalidPreview.stderr, /Error: Checkout preview requires NODE_ENV=development/);
+      assert.equal(readFileSync(fixture, "utf8"), overlay);
+    }
+    const preview = launch("dev", "127.0.0.1", { NODE_ENV: "development", FERREADY_CHECKOUT_MODE: "preview" });
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.equal(preview.stderr, "");
+    assert.deepEqual(JSON.parse(preview.stdout.split(/\r?\n/, 2)[1]), {
+      ...database, FERREADY_CHECKOUT_MODE: "preview",
+      MERCADOPAGO_ACCESS_TOKEN: "", MERCADOPAGO_WEBHOOK_SECRET: "", MERCADOPAGO_COLLECTOR_ID: "",
+    });
     const rejected = launch("dev", "0.0.0.0");
     assert.equal(rejected.status, 1);
     assert.equal(rejected.stdout, "");

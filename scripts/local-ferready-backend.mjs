@@ -25,7 +25,7 @@ if (process.argv[2] === "commerce-prepare" && process.argv.length > 3) {
 if (mode && process.argv.slice(3).length !== (mode === "preview" ? 0 : 1)) {
   throw new Error("Use first15-preview, or first15-check/apply <reviewed-sha256>");
 }
-const [container] = JSON.parse(execFileSync("docker", ["inspect", "hive-web-db"], { encoding: "utf8" }));
+const [container] = inspectLocalDatabase();
 const binding = container.NetworkSettings.Ports["5432/tcp"]?.[0];
 if (binding?.HostIp !== "127.0.0.1" || binding?.HostPort !== "55433") {
   throw new Error("Refusing an unexpected database listener");
@@ -49,9 +49,19 @@ const env = {
   ...(mode ? { FERREADY_CATALOG_MODE: mode, FERREADY_CATALOG_REVIEWED: process.argv[3] ?? "" } : {}),
 };
 if (command[0] === "develop") {
-  const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
-  const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
-  Object.assign(env, readLocalCheckoutEnv(localCheckoutPath));
+  if (process.env.NODE_ENV === "development" && process.env.FERREADY_CHECKOUT_MODE === "preview") {
+    // The simulator must not load the private gateway environment file.
+    Object.assign(env, {
+      FERREADY_CHECKOUT_MODE: "preview",
+      MERCADOPAGO_ACCESS_TOKEN: "",
+      MERCADOPAGO_WEBHOOK_SECRET: "",
+      MERCADOPAGO_COLLECTOR_ID: "",
+    });
+  } else {
+    const { readLocalCheckoutEnv } = await import("./checkout-pro-env.mjs");
+    const localCheckoutPath = new URL("../apps/backend/.env.pasarela", import.meta.url);
+    Object.assign(env, readLocalCheckoutEnv(localCheckoutPath));
+  }
 }
 console.log(`Using local ferready_hive on 127.0.0.1:55433 (${process.argv[2] ?? "dev"}).`);
 const cli = fileURLToPath(new URL("../apps/backend/node_modules/@medusajs/cli/cli.js", import.meta.url));
@@ -63,3 +73,10 @@ const child = spawn(process.execPath, [cli, ...command], {
 child.on("exit", (code) => { process.exitCode = code ?? 1; });
 child.on("error", () => { console.error("Unable to start the local Medusa CLI."); process.exitCode = 1; });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
+
+function inspectLocalDatabase() {
+  if (command[0] === "develop" && process.env.FERREADY_CHECKOUT_MODE === "preview" && process.env.NODE_ENV !== "development") {
+    throw new Error("Checkout preview requires NODE_ENV=development");
+  }
+  return JSON.parse(execFileSync("docker", ["inspect", "hive-web-db"], { encoding: "utf8" }));
+}
