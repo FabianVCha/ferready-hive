@@ -2,20 +2,14 @@ import { createHash } from "node:crypto";
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import { CheckoutError, checkoutConfig, startCheckout } from "./start-checkout";
 
-function checkoutConfigFor(req: MedusaRequest) {
-  const expected = req.headers["x-ferready-checkout-mode"];
-  if ((expected !== "preview" && expected !== "test") || expected !== process.env.FERREADY_CHECKOUT_MODE) return null;
-  return checkoutConfig();
-}
-
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   res.setHeader("Cache-Control", "no-store");
-  res.status(200).json({ enabled: checkoutConfigFor(req) !== null });
+  res.status(200).json({ enabled: checkoutConfig(req.headers["x-ferready-checkout-mode"]) !== null });
 }
 
 export async function POST(req: MedusaRequest, res: MedusaResponse) {
   res.setHeader("Cache-Control", "no-store");
-  const config = checkoutConfigFor(req);
+  const config = checkoutConfig(req.headers["x-ferready-checkout-mode"]);
   if (!config) {
     res.status(503).json({ message: "Checkout is unavailable" });
     return;

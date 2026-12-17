@@ -7,7 +7,7 @@ import type SelectionCartService from "../../../modules/selection-cart/service";
 import { localCatalogContext } from "../../../scripts/ferready-first15-local-context";
 import { HANDLES } from "../../../scripts/ferready-first15-plan";
 
-type Config = { mode: "preview" } | { mode: "test"; accessToken: string };
+type Config = { accessToken: string };
 type NativeLine = {
   id: string; product_id: string; variant_id: string; product_handle: string; product_title: string;
   quantity: number; unit_price: unknown; total: unknown;
@@ -17,20 +17,20 @@ type NativeCart = {
   metadata: Record<string, unknown> | null; items: NativeLine[];
   total: unknown; subtotal: unknown; tax_total: unknown; shipping_total: unknown;
 };
-type TestAttempt = { key: string; fingerprint: string; destination?: { id: string; url: string } };
+type CheckoutAttempt = { key: string; fingerprint: string; destination?: { id: string; url: string } };
 type Snapshot = Omit<OrderSnapshot, "attemptId">;
+const CHECKOUT_MODE = "mercadopago";
+// Keep the historical key so a mode change cannot start a second attempt.
 const ATTEMPT = "ferready_checkout_test_attempt";
-const PREVIEW_ACCESS_TOKEN = "ferready-preview-fake-token";
 
-export function checkoutConfig(): Config | null {
-  const mode = process.env.FERREADY_CHECKOUT_MODE;
-  if (process.env.NODE_ENV !== "development" || process.env.FERREADY_LOCAL_COMMERCE !== "1" ||
-      (mode !== "preview" && mode !== "test")) return null;
+export function checkoutConfig(expectedMode: unknown): Config | null {
+  if (expectedMode !== CHECKOUT_MODE || process.env.FERREADY_CHECKOUT_MODE !== CHECKOUT_MODE ||
+      process.env.NODE_ENV !== "development" || process.env.FERREADY_LOCAL_COMMERCE !== "1") return null;
   try { localCatalogContext(); } catch { return null; }
-  if (mode === "preview") return { mode };
-  const accessToken = process.env.FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN;
-  return accessToken && /^TEST-[A-Za-z0-9_-]+$/.test(accessToken) && !/\s/.test(accessToken)
-    ? { mode, accessToken } : null;
+  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  // Treat the token as opaque; only reject whitespace, controls and non-byte characters.
+  if (!accessToken || /[\s\x00-\x1f\x7f-\x9f\u0100-\uffff]/.test(accessToken)) return null;
+  return { accessToken };
 }
 
 export class CheckoutError extends Error {
@@ -55,21 +55,18 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function isTestOrder(id: unknown): id is string {
-  return typeof id === "string" && /^ORDTST[A-Z0-9]+$/.test(id) && !/\s/.test(id);
-}
-
 // A cached destination must still meet the client's redirect boundary.
-function isStoredDestination(destination: TestAttempt["destination"]): destination is NonNullable<TestAttempt["destination"]> {
-  if (!destination || !isTestOrder(destination.id) || typeof destination.url !== "string") return false;
+function isStoredDestination(destination: CheckoutAttempt["destination"]): destination is NonNullable<CheckoutAttempt["destination"]> {
+  if (!destination || typeof destination.id !== "string" || !/^ORD[A-Z0-9]+$/.test(destination.id) ||
+      typeof destination.url !== "string") return false;
   const url = URL.parse(destination.url);
   return !!url && url.protocol === "https:" && /^(www|sandbox)\.mercadopago\.com(?:\.co)?$/.test(url.hostname) &&
     !url.username && !url.password && !url.port;
 }
 
-async function testCheckout(scope: MedusaContainer, cart: NativeCart, config: Extract<Config, { mode: "test" }>,
+async function createOrReuseCheckout(scope: MedusaContainer, cart: NativeCart, accessToken: string,
   snapshot: Snapshot, fingerprint: string) {
-  const stored = cart.metadata?.[ATTEMPT] as TestAttempt | undefined;
+  const stored = cart.metadata?.[ATTEMPT] as CheckoutAttempt | undefined;
   if (stored !== undefined) {
     requireCart(stored && stored.fingerprint === fingerprint && typeof stored.key === "string" &&
       /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(stored.key) && stored.key.length === 36);
@@ -81,24 +78,12 @@ async function testCheckout(scope: MedusaContainer, cart: NativeCart, config: Ex
   const attempt = stored ?? { key: randomUUID(), fingerprint };
   const order = buildOrder({ ...snapshot, attemptId: attempt.key });
   const cartService = scope.resolve(Modules.CART);
-  const persist = (value: TestAttempt) => cartService.updateCarts(cart.id, { metadata: { ...cart.metadata, [ATTEMPT]: value } });
+  const persist = (value: CheckoutAttempt) => cartService.updateCarts(cart.id, { metadata: { ...cart.metadata, [ATTEMPT]: value } });
   // A lost response must retry the same order, not create a second open order.
   if (!stored) await persist(attempt);
-  const response = await new MercadoPagoClient(config.accessToken).createOrder(order, attempt.key);
-  if (!isTestOrder(response.id)) throw new Error("Unexpected checkout environment");
+  const response = await new MercadoPagoClient(accessToken).createOrder(order, attempt.key);
   await persist({ ...attempt, destination: { id: response.id, url: response.checkout_url } });
   return response.checkout_url;
-}
-
-async function previewCheckout(snapshot: Snapshot) {
-  const key = randomUUID();
-  const order = buildOrder({ ...snapshot, attemptId: key });
-  const client = new MercadoPagoClient(PREVIEW_ACCESS_TOKEN, async () => Response.json({
-    id: "ORDTSTPREVIEW", status: "created", checkout_url: "https://sandbox.mercadopago.com.co/preview",
-    external_reference: order.external_reference, total_amount: order.total_amount, currency: "COP",
-  }));
-  await client.createOrder(order, key);
-  return "/checkout/prueba";
 }
 
 export async function startCheckout(scope: MedusaContainer, hash: string, config: Config) {
@@ -153,8 +138,8 @@ export async function startCheckout(scope: MedusaContainer, hash: string, config
     requireCart(total > 0 && total === cop(cart.subtotal) && total === lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0));
     const snapshot = { total, lines };
     // Rotating the credential can change the account's idempotency namespace.
-    const checkout_url = config.mode === "preview" ? await previewCheckout(snapshot) : await testCheckout(scope, cart, config,
-      snapshot, digest(JSON.stringify(["v1", cart.id, cart.region_id, channel, digest(config.accessToken), snapshot])));
-    return { mode: config.mode, checkout_url, total, currency: "COP" as const };
+    const fingerprint = digest(JSON.stringify(["v1", cart.id, cart.region_id, channel, digest(config.accessToken), snapshot]));
+    const checkout_url = await createOrReuseCheckout(scope, cart, config.accessToken, snapshot, fingerprint);
+    return { mode: CHECKOUT_MODE, checkout_url, total, currency: "COP" as const };
   }, { timeout: 10 });
 }
