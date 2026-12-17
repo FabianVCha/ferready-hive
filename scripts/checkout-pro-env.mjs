@@ -16,18 +16,12 @@ export function readLocalCheckoutEnv(path, mode = "off") {
     if (error.code !== "ENOENT") throw new Error("Unable to read the local Checkout Pro environment");
   }
 
-  if (mode === "test") {
-    const accessToken = source.FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN ?? source.MERCADOPAGO_ACCESS_TOKEN;
-    if (!accessToken || !/^TEST-[A-Za-z0-9_-]+$/.test(accessToken)) {
-      throw new Error("Checkout test requires a TEST- access token in apps/backend/.env.pasarela");
+  if (mode === "mercadopago") {
+    const accessToken = source.MERCADOPAGO_ACCESS_TOKEN;
+    if (!accessToken || /[^!-~]/.test(accessToken)) {
+      throw new Error("Checkout requires MERCADOPAGO_ACCESS_TOKEN in apps/backend/.env.pasarela");
     }
-    return {
-      FERREADY_CHECKOUT_MODE: "test",
-      FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN: accessToken,
-      MERCADOPAGO_ACCESS_TOKEN: "",
-      MERCADOPAGO_WEBHOOK_SECRET: "",
-      MERCADOPAGO_COLLECTOR_ID: "",
-    };
+    return { FERREADY_CHECKOUT_MODE: "mercadopago", MERCADOPAGO_ACCESS_TOKEN: accessToken };
   }
 
   // The private overlay cannot select or enable a checkout mode on its own.

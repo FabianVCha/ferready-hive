@@ -2,8 +2,8 @@
 
 The existing Ferready pages retain their JSON-owned images, descriptions and
 references. Medusa supplies commercial prices, native cart lines and totals.
-The payment gateway is not connected: no payment session, paid order or custom
-checkout page is created by this feature.
+The gateway is disabled by default. Opting into hosted Mercado Pago checkout
+opens the provider's payment page; it does not mark a Medusa order paid.
 
 ## Run locally
 
@@ -50,9 +50,9 @@ catalog guard and the exact loopback database. Never enable it in production.
 ## Payment boundary
 
 The cart shows Medusa amounts, explicitly leaves shipping unconfigured, and
-labels its total as the products total. “Ir a pagar” is disabled by default;
-the explicit local preview described below enables a simulated redirect. The
-button never enables demo checkout or claims payment.
+labels its total as the products total. “Ir a pagar” is disabled by default.
+When Mercado Pago is explicitly enabled locally it opens the hosted checkout;
+there is no simulated checkout or payment confirmation.
 
 ## Verification
 
@@ -81,44 +81,35 @@ that unavailable historical lines never acquire an invented catalog price.
   and Docker build contexts. Normal startup keeps `FERREADY_CHECKOUT_MODE`
   at `off`, even if an overlay specifies a different value.
 
-### Local checkout preview
+### Hosted Mercado Pago checkout (local development)
+
+Set `MERCADOPAGO_ACCESS_TOKEN` in the private `apps/backend/.env.pasarela`.
+Choose the credential for the environment you intend to use; the application
+does not select an environment from the token prefix. A production credential
+can result in a real charge if the buyer completes payment.
 
 From the repository root, start Medusa with the existing local database:
 
 ```powershell
 $env:NODE_ENV = 'development'
-$env:FERREADY_CHECKOUT_MODE = 'preview'
+$env:FERREADY_CHECKOUT_MODE = 'mercadopago'
 node scripts/local-ferready-backend.mjs dev
 ```
 
 In a separate PowerShell terminal, start the web app on loopback:
 
 ```powershell
-$env:FERREADY_CHECKOUT_MODE = 'preview'
+$env:FERREADY_CHECKOUT_MODE = 'mercadopago'
 $env:STOREFRONT_ORIGIN = 'http://localhost:8000'
 $env:MEDUSA_BACKEND_URL = 'http://127.0.0.1:9000'
 cd apps/storefront
 npm.cmd run dev -- --hostname 127.0.0.1
 ```
 
-Open `http://localhost:8000/catalogo`, add two COP 10,000 units, then click
-**Ir a pagar** in the cart. The expected destination is `/checkout/prueba`,
-not Mercado Pago. The server calculates COP 20,000 from the Medusa cart.
-This run does not read `.env.pasarela`, call the provider, or mark an order
-paid. Without the explicit preview flag the regular launcher stays off.
-
-### Hosted Mercado Pago checkout (local test)
-
-Use the same two terminals and commands as the preview, but set
-`FERREADY_CHECKOUT_MODE` to `test` in both before starting them. The backend
-terminal must be in `NODE_ENV=development`. Use the test access token in the
-private `apps/backend/.env.pasarela`, preferably under
-`FERREADY_MERCADOPAGO_TEST_ACCESS_TOKEN`. A `MERCADOPAGO_ACCESS_TOKEN` entry is
-accepted only if it passes the same `TEST-` token guard. The mode in the file
-is not used; an invalid or missing test token stops startup rather than
-falling back to preview or live.
-
-Refresh the local cart, then click **Ir a pagar**. Startup and the read-only
-availability check do not create orders. The click starts a test order through
-the Orders API using Medusa's total and opens the provider's checkout URL.
-This does not enable production payments or mark the Medusa order paid.
+Add an eligible product from `http://localhost:8000/catalogo`, open the cart,
+and click **Ir a pagar**. Startup and the
+read-only availability check do not create orders. The click creates or
+resumes an order through the Orders API using Medusa's cart total and opens
+the URL returned by Mercado Pago. No simulated page is available, and the
+VPS configuration still leaves this checkout off. Starting checkout is not
+payment confirmation; webhook reconciliation is not part of this flow yet.
