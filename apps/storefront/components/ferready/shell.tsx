@@ -158,10 +158,13 @@ export function DemoShell({ children, informational = false, approvedCategories 
     };
   }, [menu]);
   const path = usePathname();
+  const paymentReturn = /^\/pago\/(exito|error|pendiente)\/?$/.test(path);
   const projectHome = informational && path === "/";
   const browsingCatalog = path === "/catalogo" || path.startsWith("/c/");
   const error = cartError?.message ?? "";
   useEffect(() => {
+    // A payment return only displays information; even reading the cart can create a session.
+    if (paymentReturn) return;
     if (informational) {
       const refresh = () => { void loadSelection(); };
       refresh();
@@ -178,7 +181,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       /* Private mode may disable browser storage. */
     }
     setReady(true);
-  }, [informational]);
+  }, [informational, paymentReturn]);
   async function loadSelection() {
     if (saving.current || loading.current) return;
     loading.current = true;
@@ -228,6 +231,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
     } finally { saving.current = false; setBusy(false); }
   }
   useEffect(() => {
+    if (paymentReturn) return;
     if (ready && !informational) {
       try {
         localStorage.setItem("ferready-demo-cart-v1", JSON.stringify(cart));
@@ -235,7 +239,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
         /* The in-memory cart remains usable. */
       }
     }
-  }, [cart, ready, informational]);
+  }, [cart, ready, informational, paymentReturn]);
   useEffect(() => {
     setMenu(false);
   }, [path]);
