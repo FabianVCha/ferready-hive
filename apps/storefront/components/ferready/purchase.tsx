@@ -25,9 +25,42 @@ export function CartView({ selection = false }: { selection?: boolean }) {
   const [contactOpen, setContactOpen] = useState(false);
   const contactTrigger = useRef<HTMLButtonElement>(null);
   const activeCheckout = useRef<AbortController | null>(null);
+  const newCartInProgress = useRef(false);
+  const [startingNewCart, setStartingNewCart] = useState(false);
+  const [newCartError, setNewCartError] = useState(false);
   const paying = checkoutState === "pending";
-  const canPay = canStartCheckout({ selection, enabled: checkoutEnabled, ready, busy, error, cart, commerce });
+  const cartLocked = paying || startingNewCart;
+  const canPay = canStartCheckout({ selection, enabled: checkoutEnabled, ready, busy: busy || startingNewCart, error, cart, commerce });
   const showingContact = Boolean(commerce && contactOpen);
+
+  async function startNewCart() {
+    if (busy || activeCheckout.current || newCartInProgress.current) return;
+    if (!window.confirm("¿Empezar un carrito vacío? El carrito anterior no se elimina y sus pagos no se cancelan. Si hay un pago pendiente, verifica su estado antes de pagar de nuevo.")) return;
+    newCartInProgress.current = true;
+    setStartingNewCart(true);
+    setNewCartError(false);
+    try {
+      const response = await fetch("/api/selection-cart/new", {
+        method: "POST", mode: "same-origin", credentials: "same-origin", cache: "no-store",
+        redirect: "error", signal: AbortSignal.timeout(8000),
+      });
+      if (response.status !== 204) throw new Error("Could not start a new cart");
+    } catch {
+      setNewCartError(true);
+      setStartingNewCart(false);
+      newCartInProgress.current = false;
+      return;
+    }
+    try {
+      const channel = new BroadcastChannel("ferready-selection");
+      channel.postMessage("updated");
+      channel.close();
+    } catch {
+      // Other tabs also refresh on focus when broadcasting is unavailable.
+    } finally {
+      window.location.reload();
+    }
+  }
 
   useEffect(() => {
     if (!selection) return;
@@ -90,7 +123,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                   <div>
                     <h2>{item.slug}</h2>
                     <p>Esta referencia ya no está en el catálogo actual.</p>
-                    <button className="remove-item" disabled={busy || paying} onClick={() => setQuantity(item.slug, 0)}>
+                    <button className="remove-item" disabled={busy || cartLocked} onClick={() => setQuantity(item.slug, 0)}>
                       Eliminar
                     </button>
                   </div>
@@ -114,7 +147,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                     <span>{commerce ? nativeLine?.unit_price == null ? "Precio por confirmar" : `${money(nativeLine.unit_price)} por unidad` : product.price === null ? "Precio por confirmar" : `${money(product.price)} por unidad`}</span>
                     <button
                       className="remove-item"
-                      disabled={busy || paying}
+                      disabled={busy || cartLocked}
                       onClick={() => setQuantity(item.slug, 0)}
                     >
                       Eliminar
@@ -122,7 +155,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
                   </div>
                   <div className="cart-item-controls">
                     <strong>{commerce ? nativeLine?.total == null ? "Por confirmar" : money(nativeLine.total) : product.price === null ? "Por definir" : money(product.price * item.quantity)}</strong>
-                    <QuantityInput name={product.name} value={item.quantity} disabled={busy || paying} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
+                    <QuantityInput name={product.name} value={item.quantity} disabled={busy || cartLocked} commitOnBlur={selection} onChange={(quantity) => setQuantity(item.slug, quantity)} />
                   </div>
                 </article>
               );
@@ -158,7 +191,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
             {selection ? <>
               {!commerce && <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>}
               <button ref={contactTrigger} type="button" className={showingContact ? "checkout-contact-toggle" : "button button-red"}
-                disabled={paying || (!showingContact && !canPay)} aria-expanded={commerce ? showingContact : undefined}
+                disabled={cartLocked || (!showingContact && !canPay)} aria-expanded={commerce ? showingContact : undefined}
                 aria-controls={showingContact ? "checkout-contact" : undefined}
                 aria-describedby={commerce && !checkoutEnabled ? "payment-pending" : undefined}
                 onClick={() => {
@@ -171,7 +204,12 @@ export function CartView({ selection = false }: { selection?: boolean }) {
               {commerce && !checkoutEnabled && <p id="payment-pending">La pasarela de pago aún no está conectada.</p>}
               {showingContact && <CheckoutContactForm id="checkout-contact" allowed={canPay} state={checkoutState}
                 onEdit={() => { if (checkoutState === "error") setCheckoutState("idle"); }}
-                onSubmit={contact => void submitCheckout(canPay, contact, activeCheckout, setCheckoutState, url => window.location.assign(url))} />}
+                onSubmit={contact => void submitCheckout(canPay && !newCartInProgress.current, contact, activeCheckout, setCheckoutState, url => window.location.assign(url))} />}
+              {commerce && checkoutEnabled && <button type="button" className="checkout-contact-toggle"
+                disabled={busy || cartLocked} onClick={() => void startNewCart()}>
+                {startingNewCart ? "Abriendo carrito nuevo…" : "Empezar un carrito nuevo"}
+              </button>}
+              {newCartError && <p role="alert">No pudimos abrir un carrito nuevo. Recarga la página antes de reintentar.</p>}
             </> : <Link href="/checkout" className="button button-red">
               Continuar con la compra <Icon name="arrow" size={20} />
             </Link>}

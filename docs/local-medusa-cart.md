@@ -129,7 +129,7 @@ New orders return to `/pago/exito`, `/pago/error`, or `/pago/pendiente` on the
 storefront. `config.online.auto_return: "approved"` asks Mercado Pago to
 redirect automatically only on approval. These pages do not trust payment
 status or identifiers in the URL and never complete the Medusa order or clear
-the cart. Verify the status of older attempts before paying again:
+the cart. Only use **Empezar un carrito nuevo** after checking older attempts:
 orders reserved before the return URLs were added are not reused.
 
 Medusa uses `STOREFRONT_ORIGIN` from the private checkout overlay when set, or
@@ -140,6 +140,12 @@ origin serves the return routes. This does not enable checkout on the VPS. Set
 the same origin without a trailing slash in the storefront terminal and open
 checkout on that origin so the cart cookie stays on the same site. Acceptance
 of local loopback return URLs by Mercado Pago has not been tested.
+
+Use **Empezar un carrito nuevo** in the local checkout to switch to an empty
+guest cart after confirming. The same-origin `POST /api/selection-cart/new`
+replaces the guest cookie only; it does not erase the earlier cart, change its
+reserved checkout attempt, or cancel or create an order in Mercado Pago.
+Verify any earlier pending payment before paying for the same purchase again.
 
 The storefront sends only `email` and `address` in its checkout POST. Email is
 required. Within `address`, only `state` (department) and `city` are required.
