@@ -1,10 +1,20 @@
 import { buildOrder, MercadoPagoClient, type CreateOrderRequest } from "../client";
 
+const returnOrigin = "https://storefront.example.test";
+const returnUrls = {
+  success_url: `${returnOrigin}/pago/exito`, failure_url: `${returnOrigin}/pago/error`,
+  pending_url: `${returnOrigin}/pago/pendiente`, auto_return: "approved",
+};
 const snapshot = {
   attemptId: "attempt_fixture",
   total: 20000,
   payerEmail: "buyer@example.com",
+  returnOrigin,
   lines: [{ title: "Test product", quantity: 2, unitPrice: 10000 }],
+};
+const payerAddress = {
+  state: "Bogotá D.C.", city: "Bogotá", street_name: "Calle de prueba", street_number: "93-09",
+  neighborhood: "Barrio de prueba", zip_code: "110221", complement: "Apto de prueba",
 };
 const key = "92fda44d-5ecb-47fa-9ef7-037d370a3d8a";
 const result = {
@@ -19,11 +29,12 @@ const transport = () => jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetc
 
 describe("Mercado Pago Checkout Pro Orders", () => {
   it("posts the typed COP order and returns only the order identifier and public checkout data", async () => {
-    const order = buildOrder(snapshot);
+    const order = buildOrder({ ...snapshot, payerAddress });
     expect(order).toEqual({
-      type: "online", processing_mode: "manual", total_amount: "20000.00",
-      external_reference: "attempt_fixture", payer: { email: "buyer@example.com" },
-      items: [{ title: "Test product", quantity: 2, unit_price: "10000.00" }],
+      type: "online", processing_mode: "manual", total_amount: "20000",
+      external_reference: "attempt_fixture", payer: { email: "buyer@example.com", address: payerAddress },
+      config: { payment_method: { max_installments: 1 }, online: returnUrls },
+      items: [{ title: "Test product", quantity: 2, unit_price: "10000" }],
     });
     const send = transport().mockResolvedValue(Response.json({ ...result, client_token: "not-for-redirect" }));
     await expect(new MercadoPagoClient("fixture-token", send).createOrder(order, key)).resolves.toEqual(result);
@@ -35,6 +46,49 @@ describe("Mercado Pago Checkout Pro Orders", () => {
         "Content-Type": "application/json", "X-Idempotency-Key": key,
       },
     }));
+  });
+
+  it("logs only a redacted Orders payload in development without changing what is sent", async () => {
+    const runtime = process.env.NODE_ENV;
+    const log = jest.spyOn(console, "info").mockImplementation(() => {});
+    const send = transport().mockImplementation(async () => Response.json(result));
+    const client = new MercadoPagoClient("fixture-token", send);
+    const orders = [buildOrder({ ...snapshot, payerAddress }), buildOrder({ ...snapshot, payerEmail: undefined })];
+    try {
+      process.env.NODE_ENV = "development";
+      for (const order of orders) {
+        await client.createOrder(order, key);
+      }
+      expect(log.mock.calls).toEqual(orders.map(order => [
+        "[checkout:mercadopago] POST /v1/orders body (redacted)",
+        JSON.stringify({
+          type: "online", processing_mode: "manual", total_amount: "20000",
+          external_reference: "[redacted]",
+          ...(order.payer ? { payer: { email: "[redacted]", address: "[redacted]" } } : {}),
+          config: { payment_method: { max_installments: 1 }, online: returnUrls },
+          items: [{ title: "[redacted]", quantity: 2, unit_price: "10000" }],
+        }),
+      ]));
+
+      process.env.NODE_ENV = "production";
+      await client.createOrder(orders[0], key);
+      expect(log).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls.map(([, init]) => init?.body)).toEqual([...orders, orders[0]].map(order => JSON.stringify(order)));
+    } finally {
+      log.mockRestore();
+      if (runtime === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = runtime;
+    }
+  });
+
+  it("rejects mismatched return destinations before any network request", async () => {
+    const order = buildOrder(snapshot);
+    const send = transport();
+    const unsafe = { ...order, config: { ...order.config, online: {
+      ...order.config.online, failure_url: "https://other.example.test/pago/error",
+    } } };
+    await expect(new MercadoPagoClient("fixture-token", send).createOrder(unsafe, key)).rejects.toMatchObject({ code: "invalid_request" });
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("omits payer when not provided and rejects a different snapshot total", () => {
@@ -94,5 +148,34 @@ describe("Mercado Pago Checkout Pro Orders", () => {
     await expect(client.createOrder(input, key)).rejects.toMatchObject({ code: "unavailable", message: "Mercado Pago request failed" });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls.map(call => (call[1]?.headers as Record<string, string>)["X-Idempotency-Key"])).toEqual([key, key]);
+  });
+
+  it("reads bounded 400 responses only in development and retains only known validation codes", async () => {
+    const runtime = process.env.NODE_ENV;
+    const send = transport();
+    const client = new MercadoPagoClient("fixture-token", send);
+    const order = buildOrder(snapshot);
+    try {
+      process.env.NODE_ENV = "development";
+      const cases = [
+        { body: JSON.stringify({ code: "property_type", errors: [{ code: "property_type" }, { code: "minimum_properties" }, { code: "do_not_log", message: "property_value" }] }), codes: ["property_type", "minimum_properties"] },
+        { body: "not JSON", codes: [] },
+        { body: `${" ".repeat(8192)}{"code":"property_type"}`, codes: [] },
+      ];
+      for (const { body, codes } of cases) {
+        send.mockResolvedValueOnce(new Response(body, { status: 400 }));
+        await expect(client.createOrder(order, key)).rejects.toMatchObject({ code: "http_error", status: 400, providerCodes: codes });
+      }
+
+      process.env.NODE_ENV = "production";
+      const response = Response.json({ code: "property_type" }, { status: 400 });
+      send.mockResolvedValueOnce(response);
+      await expect(client.createOrder(order, key)).rejects.toMatchObject({ code: "http_error", status: 400 });
+      expect(response.bodyUsed).toBe(false);
+      expect(send).toHaveBeenCalledTimes(4);
+    } finally {
+      if (runtime === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = runtime;
+    }
   });
 });

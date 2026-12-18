@@ -84,9 +84,15 @@ that unavailable historical lines never acquire an invented catalog price.
 ### Hosted Mercado Pago checkout (local development)
 
 In the private `apps/backend/.env.pasarela`, set `FERREADY_CHECKOUT_MODE=live`
-(or `prod`) and keep `MERCADOPAGO_ACCESS_TOKEN` there. Use `off` or leave the
-mode unset to disable checkout. The storefront discovers availability from
-the local backend and does not need a mode variable or the token.
+(or `prod`), keep `MERCADOPAGO_ACCESS_TOKEN` there, and configure the browser's
+storefront origin explicitly, for example:
+
+```dotenv
+STOREFRONT_ORIGIN=http://localhost:8000
+```
+
+Use `off` or leave the mode unset to disable checkout. The storefront discovers
+availability from the local backend and does not need a mode variable or the token.
 
 The two aliases select the same Mercado Pago integration. The credential
 determines the provider environment: a production credential can result in a
@@ -108,9 +114,82 @@ npm.cmd run dev -- --hostname 127.0.0.1
 ```
 
 Add an eligible product from `http://localhost:8000/catalogo`, open the cart,
-and click **Ir a pagar**. Startup and the
-read-only availability check do not create orders. The click creates or
-resumes an order through the Orders API using Medusa's cart total and opens
-the URL returned by Mercado Pago. No simulated page is available, and the
+and click **Ir a pagar** to open the contact and delivery form. Submitting the
+form saves the email and Colombian shipping address on the owned Medusa cart.
+Only then does Ferready create or resume an order using the cart total and open
+the checkout URL returned by Mercado Pago. The hosted request includes
+`payer.email` and `payer.address`, with COP amounts as integer strings. The
+request limits payment to one installment (`config.payment_method.max_installments: 1`).
+The address does not add a shipping charge. Startup and the read-only availability
+check do not create orders. No simulated page is available, and the
 VPS configuration still leaves this checkout off. Starting checkout is not
 payment confirmation; webhook reconciliation is not part of this flow yet.
+
+New orders return to `/pago/exito`, `/pago/error`, or `/pago/pendiente` on the
+storefront. `config.online.auto_return: "approved"` asks Mercado Pago to
+redirect automatically only on approval. These pages do not trust payment
+status or identifiers in the URL and never complete the Medusa order or clear
+the cart. Verify the status of older attempts before paying again:
+orders reserved before the return URLs were added are not reused.
+
+Medusa uses `STOREFRONT_ORIGIN` from the private checkout overlay when set, or
+from the launch environment otherwise. Checkout stays disabled if the variable
+is missing or invalid; the catalog still works. For a public return origin use
+HTTPS, for example `STOREFRONT_ORIGIN=https://ferready.odelza.com`, only if that
+origin serves the return routes. This does not enable checkout on the VPS. Set
+the same origin without a trailing slash in the storefront terminal and open
+checkout on that origin so the cart cookie stays on the same site. Acceptance
+of local loopback return URLs by Mercado Pago has not been tested.
+
+The storefront sends only `email` and `address` in its checkout POST. Email is
+required. Within `address`, only `state` (department) and `city` are required.
+Street, number, neighborhood, postal code, and complement can be omitted. A
+postal code, if provided, must have six digits. This locality-only address lets
+checkout proceed; review which fields are required before enabling delivery.
+The existing session owns the cart. The payload accepts neither a cart ID nor
+an amount.
+
+Provider fixture for one COP 10,000 product (synthetic data only):
+
+```json
+{
+  "type": "online",
+  "processing_mode": "manual",
+  "total_amount": "10000",
+  "external_reference": "fixture_order",
+  "config": {
+    "payment_method": { "max_installments": 1 },
+    "online": {
+      "success_url": "http://localhost:8000/pago/exito",
+      "failure_url": "http://localhost:8000/pago/error",
+      "pending_url": "http://localhost:8000/pago/pendiente",
+      "auto_return": "approved"
+    }
+  },
+  "payer": {
+    "email": "buyer@example.test",
+    "address": { "state": "Bogotá D.C.", "city": "Bogotá", "street_name": "Calle de prueba", "street_number": "10-20", "neighborhood": "Barrio de prueba", "zip_code": "110221" }
+  },
+  "items": [{ "title": "Fixture product", "quantity": 1, "unit_price": "10000" }]
+}
+```
+
+#### Diagnose a local checkout error
+
+In the browser's Network panel, check the request method. `GET /api/checkout/start`
+only checks availability, while `POST /api/checkout/start` starts checkout.
+A GET with `enabled: true` does not imply that the POST succeeded.
+
+For a failed POST, look for `[checkout:storefront]` in the web server's output
+and `[checkout:medusa]` in the backend's output. These development-only logs
+include the stage and status. For a Mercado Pago error, the backend also logs
+an error code and the provider's HTTP status if available. For a provider HTTP
+400, `providerCodes` lists recognized validation codes (for example,
+`required_properties`). An empty list means no recognized code was captured.
+The response body and its messages or details are never logged. Do not share
+cookies, access tokens, or full request headers when reporting the failure.
+
+To inspect the outbound JSON, look for `[checkout:mercadopago] POST /v1/orders
+body (redacted)` in the backend's development output. It shows the amount,
+quantities, unit prices, and which fields are sent. Titles, references, payer
+emails, and addresses are masked; request headers are not logged.

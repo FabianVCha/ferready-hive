@@ -28,6 +28,7 @@ export function readLocalCheckoutEnv(path, nodeEnv) {
     return {
       FERREADY_CHECKOUT_MODE: "mercadopago",
       MERCADOPAGO_ACCESS_TOKEN: accessToken,
+      ...(Object.hasOwn(source, "STOREFRONT_ORIGIN") ? { STOREFRONT_ORIGIN: source.STOREFRONT_ORIGIN } : {}),
       HOST: "127.0.0.1",
       NODE_ENV: "development",
     };

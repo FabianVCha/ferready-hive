@@ -8,12 +8,30 @@ export interface OrderItem {
   unit_price: string;
 }
 
+interface OrderPayerAddress {
+  state: string;
+  city: string;
+  street_name?: string;
+  street_number?: string;
+  neighborhood?: string;
+  zip_code?: string;
+  complement?: string;
+}
+
+type OrderReturnUrls = {
+  success_url: string;
+  failure_url: string;
+  pending_url: string;
+  auto_return: "approved";
+};
+
 export interface CreateOrderRequest {
   type: "online";
   processing_mode: "manual";
   total_amount: string;
   external_reference: string;
-  payer?: { email: string };
+  payer?: { email: string; address?: OrderPayerAddress };
+  config: { payment_method: { max_installments: 1 }; online: OrderReturnUrls };
   items: OrderItem[];
 }
 
@@ -30,6 +48,8 @@ export interface OrderSnapshot {
   attemptId: string;
   total: number;
   payerEmail?: string;
+  payerAddress?: OrderPayerAddress;
+  returnOrigin: string;
   lines: readonly { title: string; quantity: number; unitPrice: number }[];
 }
 
@@ -48,6 +68,14 @@ function readCop(value: unknown): number {
   return amount;
 }
 
+export function parseCheckoutReturnOrigin(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const url = URL.parse(value);
+  if (!url || (value !== url.origin && value !== `${url.origin}/`)) return null;
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url.origin : null;
+}
+
 export function buildOrder(snapshot: OrderSnapshot): CreateOrderRequest {
   if (typeof snapshot.attemptId !== "string" || !/^[A-Za-z0-9_-]+$/.test(snapshot.attemptId) || !isPositiveInteger(snapshot.total) || !snapshot.lines.length) {
     throw new Error("Invalid checkout snapshot");
@@ -55,25 +83,90 @@ export function buildOrder(snapshot: OrderSnapshot): CreateOrderRequest {
   if (snapshot.payerEmail !== undefined && (typeof snapshot.payerEmail !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(snapshot.payerEmail))) {
     throw new Error("Invalid checkout payer email");
   }
+  const returnOrigin = parseCheckoutReturnOrigin(snapshot.returnOrigin);
+  if (!returnOrigin) throw new Error("Invalid checkout return origin");
 
   let subtotal = 0;
   const items = snapshot.lines.map(({ title, quantity, unitPrice }): OrderItem => {
     if (!isText(title) || !isPositiveInteger(quantity) || !isPositiveInteger(unitPrice)) throw new Error("Invalid checkout line");
     subtotal += quantity * unitPrice;
-    return { title, quantity, unit_price: `${unitPrice}.00` };
+    return { title, quantity, unit_price: String(unitPrice) };
   });
   if (subtotal !== snapshot.total) throw new Error("Checkout line amounts do not match the total");
 
+  let address: OrderPayerAddress | undefined;
+  if (snapshot.payerAddress !== undefined) {
+    const { state, city, street_name, street_number, neighborhood, zip_code, complement } = snapshot.payerAddress;
+    if (!snapshot.payerEmail || !isText(state) || !isText(city) ||
+        ![street_name, street_number, neighborhood, zip_code, complement].every(value => value === undefined || isText(value))) {
+      throw new Error("Invalid checkout payer address");
+    }
+    address = { state, city, ...(street_name ? { street_name } : {}), ...(street_number ? { street_number } : {}),
+      ...(neighborhood ? { neighborhood } : {}), ...(zip_code ? { zip_code } : {}), ...(complement ? { complement } : {}) };
+  }
+
   return {
-    type: "online", processing_mode: "manual", total_amount: `${snapshot.total}.00`,
+    type: "online", processing_mode: "manual", total_amount: String(snapshot.total),
     external_reference: snapshot.attemptId,
-    ...(snapshot.payerEmail ? { payer: { email: snapshot.payerEmail } } : {}),
+    ...(snapshot.payerEmail ? { payer: { email: snapshot.payerEmail, ...(address ? { address } : {}) } } : {}),
+    config: {
+      payment_method: { max_installments: 1 },
+      online: {
+        success_url: `${returnOrigin}/pago/exito`,
+        failure_url: `${returnOrigin}/pago/error`,
+        pending_url: `${returnOrigin}/pago/pendiente`,
+        auto_return: "approved",
+      },
+    },
     items,
   };
 }
 
+const validationCodes = [
+  "empty_required_header", "invalid_idempotency_key_length", "required_properties",
+  "order_items_total_amount_mismatch", "invalid_total_amount", "maximum_items",
+  "unsupported_properties", "minimum_properties", "idempotency_validation_failed",
+  "property_value", "property_type", "json_syntax_error",
+] as const;
+type ValidationCode = typeof validationCodes[number];
+
+async function readValidationCodes(response: Response): Promise<ValidationCode[]> {
+  const reader = response.body?.getReader();
+  if (!reader) return [];
+  const buffer = new Uint8Array(8 * 1024);
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > buffer.length - length) {
+        void reader.cancel().catch(() => {});
+        return [];
+      }
+      buffer.set(value, length);
+      length += value.byteLength;
+    }
+    const envelope = JSON.parse(new TextDecoder().decode(buffer.subarray(0, length))) as { code?: unknown; errors?: unknown } | null;
+    const codes = new Set<ValidationCode>();
+    const addCode = (value: unknown) => {
+      const known = validationCodes.find(code => code === value);
+      if (known) codes.add(known);
+    };
+    addCode(envelope?.code);
+    if (Array.isArray(envelope?.errors)) {
+      for (const error of envelope.errors) {
+        if (error && typeof error === "object") addCode((error as { code?: unknown }).code);
+      }
+    }
+    return [...codes];
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export class MercadoPagoError extends Error {
-  constructor(readonly code: "invalid_request" | "invalid_response" | "unavailable" | "http_error", readonly status?: number) {
+  constructor(readonly code: "invalid_request" | "invalid_response" | "unavailable" | "http_error",
+    readonly status?: number, readonly providerCodes?: readonly ValidationCode[]) {
     super("Mercado Pago request failed");
   }
 }
@@ -84,12 +177,22 @@ function validateOrder(input: CreateOrderRequest, idempotencyKey: string): Creat
       throw new Error("Invalid order parameters");
     }
     if (input.payer !== undefined && !isText(input.payer?.email)) throw new Error("Invalid checkout payer email");
-    return buildOrder({
+    const online = input.config.online;
+    const returnOrigin = new URL(online.success_url).origin;
+    const order = buildOrder({
       attemptId: input.external_reference,
       total: readCop(input.total_amount),
       payerEmail: input.payer?.email,
+      payerAddress: input.payer?.address,
+      returnOrigin,
       lines: input.items.map(item => ({ title: item.title, quantity: item.quantity, unitPrice: readCop(item.unit_price) })),
     });
+    if (input.config.payment_method.max_installments !== 1 ||
+        online.success_url !== order.config.online.success_url || online.failure_url !== order.config.online.failure_url ||
+        online.pending_url !== order.config.online.pending_url || online.auto_return !== order.config.online.auto_return) {
+      throw new Error("Invalid checkout configuration");
+    }
+    return order;
   } catch {
     throw new MercadoPagoError("invalid_request");
   }
@@ -122,6 +225,17 @@ export class MercadoPagoClient {
 
   async createOrder(request: CreateOrderRequest, idempotencyKey: string): Promise<CreateOrderResponse> {
     const body = validateOrder(request, idempotencyKey);
+    if (process.env.NODE_ENV === "development") {
+      console.info("[checkout:mercadopago] POST /v1/orders body (redacted)", JSON.stringify({
+        type: body.type,
+        processing_mode: body.processing_mode,
+        total_amount: body.total_amount,
+        external_reference: "[redacted]",
+        ...(body.payer ? { payer: { email: "[redacted]", ...(body.payer.address ? { address: "[redacted]" } : {}) } } : {}),
+        config: body.config,
+        items: body.items.map(({ quantity, unit_price }) => ({ title: "[redacted]", quantity, unit_price })),
+      }));
+    }
     let response: Response;
     try {
       response = await this.send(ordersEndpoint, {
@@ -135,12 +249,17 @@ export class MercadoPagoClient {
     } catch {
       throw new MercadoPagoError("unavailable");
     }
-    if (!response.ok) throw new MercadoPagoError("http_error", response.status);
+    if (!response.ok) {
+      const providerCodes = response.status === 400 && process.env.NODE_ENV === "development"
+        ? await readValidationCodes(response).catch(() => [])
+        : undefined;
+      throw new MercadoPagoError("http_error", response.status, providerCodes);
+    }
 
     try {
       return readOrder(await response.json(), body);
     } catch {
-      throw new MercadoPagoError("invalid_response");
+      throw new MercadoPagoError("invalid_response", response.status);
     }
   }
 }

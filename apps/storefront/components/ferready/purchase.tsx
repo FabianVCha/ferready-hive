@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GuestCheckout } from "./guest-checkout";
+import { CheckoutContactForm } from "./checkout-contact-form";
 import { cartTotal } from "@/lib/prototype.mjs";
 import { canStartCheckout, CHECKOUT_START_PATH, readCheckoutAvailability, submitCheckout, type CheckoutState } from "@/lib/checkout-start";
 import { products, money } from "./catalog";
@@ -21,9 +22,12 @@ export function CartView({ selection = false }: { selection?: boolean }) {
   const priced = commerce && commerce.items.every((item) => item.unit_price !== null);
   const [checkoutEnabled, setCheckoutEnabled] = useState(false);
   const [checkoutState, setCheckoutState] = useState<CheckoutState>("idle");
+  const [contactOpen, setContactOpen] = useState(false);
+  const contactTrigger = useRef<HTMLButtonElement>(null);
   const activeCheckout = useRef<AbortController | null>(null);
   const paying = checkoutState === "pending";
   const canPay = canStartCheckout({ selection, enabled: checkoutEnabled, ready, busy, error, cart, commerce });
+  const showingContact = Boolean(commerce && contactOpen);
 
   useEffect(() => {
     if (!selection) return;
@@ -37,6 +41,7 @@ export function CartView({ selection = false }: { selection?: boolean }) {
       activeCheckout.current?.abort();
       activeCheckout.current = null;
       setCheckoutState("idle");
+      setContactOpen(false);
     };
     window.addEventListener("pageshow", restore);
     return () => {
@@ -152,13 +157,21 @@ export function CartView({ selection = false }: { selection?: boolean }) {
             </div>
             {selection ? <>
               {!commerce && <a href="#resumen-seleccion" className="button button-dark">Ver resumen <Icon name="arrow" size={20} /></a>}
-              <button type="button" className="button button-red" disabled={!canPay || paying} aria-describedby={commerce && !checkoutEnabled ? "payment-pending" : undefined}
-                onClick={() => void submitCheckout(canPay, activeCheckout, setCheckoutState, url => window.location.assign(url))}>
-                {commerce ? "Ir a pagar" : "Compra aún no disponible"}
+              <button ref={contactTrigger} type="button" className={showingContact ? "checkout-contact-toggle" : "button button-red"}
+                disabled={paying || (!showingContact && !canPay)} aria-expanded={commerce ? showingContact : undefined}
+                aria-controls={showingContact ? "checkout-contact" : undefined}
+                aria-describedby={commerce && !checkoutEnabled ? "payment-pending" : undefined}
+                onClick={() => {
+                  setContactOpen(!showingContact);
+                  setCheckoutState("idle");
+                  if (showingContact) contactTrigger.current?.focus();
+                }}>
+                {commerce ? showingContact ? "Ocultar formulario" : "Ir a pagar" : "Compra aún no disponible"}
               </button>
               {commerce && !checkoutEnabled && <p id="payment-pending">La pasarela de pago aún no está conectada.</p>}
-              <span role="status">{paying ? "Iniciando el pago…" : ""}</span>
-              <span role="alert">{checkoutState === "error" ? "No pudimos iniciar el pago. Intenta de nuevo." : ""}</span>
+              {showingContact && <CheckoutContactForm id="checkout-contact" allowed={canPay} state={checkoutState}
+                onEdit={() => { if (checkoutState === "error") setCheckoutState("idle"); }}
+                onSubmit={contact => void submitCheckout(canPay, contact, activeCheckout, setCheckoutState, url => window.location.assign(url))} />}
             </> : <Link href="/checkout" className="button button-red">
               Continuar con la compra <Icon name="arrow" size={20} />
             </Link>}

@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { BigNumber, ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
-import { buildOrder, MercadoPagoClient, type OrderSnapshot } from "../../../lib/mercadopago/client";
+import { buildOrder, MercadoPagoClient, parseCheckoutReturnOrigin, type OrderSnapshot } from "../../../lib/mercadopago/client";
 import { SELECTION_CART_MODULE } from "../../../modules/selection-cart";
 import type SelectionCartService from "../../../modules/selection-cart/service";
 import { localCatalogContext } from "../../../scripts/ferready-first15-local-context";
 import { HANDLES } from "../../../scripts/ferready-first15-plan";
+import { cartContact, type CheckoutContact } from "./contact";
 
-type Config = { accessToken: string };
+type Config = { accessToken: string; returnOrigin: string };
 type NativeLine = {
   id: string; product_id: string; variant_id: string; product_handle: string; product_title: string;
   quantity: number; unit_price: unknown; total: unknown;
@@ -20,17 +21,20 @@ type NativeCart = {
 type CheckoutAttempt = { key: string; fingerprint: string; destination?: { id: string; url: string } };
 type Snapshot = Omit<OrderSnapshot, "attemptId">;
 const CHECKOUT_MODE = "mercadopago";
-// Keep the historical key so a mode change cannot start a second attempt.
+// Keep the historical key so an incompatible attempt cannot silently start a second order.
 const ATTEMPT = "ferready_checkout_test_attempt";
 
-export function checkoutConfig(expectedMode: unknown): Config | null {
-  if (expectedMode !== CHECKOUT_MODE || process.env.FERREADY_CHECKOUT_MODE !== CHECKOUT_MODE ||
+export function checkoutConfig(): Config | null {
+  if (process.env.FERREADY_CHECKOUT_MODE !== CHECKOUT_MODE ||
       process.env.NODE_ENV !== "development" || process.env.FERREADY_LOCAL_COMMERCE !== "1") return null;
   try { localCatalogContext(); } catch { return null; }
+  // Keep the browser on the storefront that owns the cart. Never derive this from request headers.
+  const returnOrigin = parseCheckoutReturnOrigin(process.env.STOREFRONT_ORIGIN);
+  if (!returnOrigin) return null;
   const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
   // Treat the token as opaque; only reject whitespace, controls and non-byte characters.
   if (!accessToken || /[\s\x00-\x1f\x7f-\x9f\u0100-\uffff]/.test(accessToken)) return null;
-  return { accessToken };
+  return { accessToken, returnOrigin };
 }
 
 export class CheckoutError extends Error {
@@ -65,7 +69,7 @@ function isStoredDestination(destination: CheckoutAttempt["destination"]): desti
 }
 
 async function createOrReuseCheckout(scope: MedusaContainer, cart: NativeCart, accessToken: string,
-  snapshot: Snapshot, fingerprint: string) {
+  snapshot: Snapshot, fingerprint: string, contact: CheckoutContact) {
   const stored = cart.metadata?.[ATTEMPT] as CheckoutAttempt | undefined;
   if (stored !== undefined) {
     requireCart(stored && stored.fingerprint === fingerprint && typeof stored.key === "string" &&
@@ -78,15 +82,15 @@ async function createOrReuseCheckout(scope: MedusaContainer, cart: NativeCart, a
   const attempt = stored ?? { key: randomUUID(), fingerprint };
   const order = buildOrder({ ...snapshot, attemptId: attempt.key });
   const cartService = scope.resolve(Modules.CART);
-  const persist = (value: CheckoutAttempt) => cartService.updateCarts(cart.id, { metadata: { ...cart.metadata, [ATTEMPT]: value } });
-  // A lost response must retry the same order, not create a second open order.
-  if (!stored) await persist(attempt);
+  const metadataFor = (value: CheckoutAttempt) => ({ ...cart.metadata, [ATTEMPT]: value });
+  // Reserve the UUID and save its buyer details in one native cart update before transport.
+  if (!stored) await cartService.updateCarts(cart.id, { ...cartContact(contact), metadata: metadataFor(attempt) });
   const response = await new MercadoPagoClient(accessToken).createOrder(order, attempt.key);
-  await persist({ ...attempt, destination: { id: response.id, url: response.checkout_url } });
+  await cartService.updateCarts(cart.id, { metadata: metadataFor({ ...attempt, destination: { id: response.id, url: response.checkout_url } }) });
   return response.checkout_url;
 }
 
-export async function startCheckout(scope: MedusaContainer, hash: string, config: Config) {
+export async function startCheckout(scope: MedusaContainer, hash: string, config: Config, contact: CheckoutContact) {
   return scope.resolve(Modules.LOCKING).execute(`ferready-cart-session:${hash}`, async () => {
     const sessions: SelectionCartService = scope.resolve(SELECTION_CART_MODULE);
     const id = `cbs_${hash}`;
@@ -136,10 +140,10 @@ export async function startCheckout(scope: MedusaContainer, hash: string, config
     }).sort((a, b) => a.id.localeCompare(b.id));
     const total = cop(cart.total);
     requireCart(total > 0 && total === cop(cart.subtotal) && total === lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0));
-    const snapshot = { total, lines };
-    // Rotating the credential can change the account's idempotency namespace.
-    const fingerprint = digest(JSON.stringify(["v1", cart.id, cart.region_id, channel, digest(config.accessToken), snapshot]));
-    const checkout_url = await createOrReuseCheckout(scope, cart, config.accessToken, snapshot, fingerprint);
+    const snapshot = { total, lines, payerEmail: contact.email, payerAddress: contact.address, returnOrigin: config.returnOrigin };
+    // v4 adds the return URLs. An older key must not dispatch this new body or reuse an old checkout URL.
+    const fingerprint = digest(JSON.stringify(["v4", cart.id, cart.region_id, channel, digest(config.accessToken), snapshot]));
+    const checkout_url = await createOrReuseCheckout(scope, cart, config.accessToken, snapshot, fingerprint, contact);
     return { mode: CHECKOUT_MODE, checkout_url, total, currency: "COP" as const };
   }, { timeout: 10 });
 }

@@ -1,10 +1,12 @@
 import type { CommerceCart } from "./commerce-cart";
+import { parseCheckoutContact, type CheckoutContact } from "./checkout-contact.ts";
 
 type CheckoutMode = "mercadopago";
 type CheckoutStart = { mode: CheckoutMode; checkout_url: string; total: number; currency: "COP" };
 export type CheckoutState = "idle" | "pending" | "error";
 
 export const CHECKOUT_START_PATH = "/api/checkout/start";
+export const CHECKOUT_START_ERROR = "No pudimos iniciar el pago. Intenta de nuevo.";
 // Keep the handoff allowlist aligned with the backend Mercado Pago Orders client.
 const mercadoPagoHosts = new Set([
   "www.mercadopago.com.co", "www.mercadopago.com", "sandbox.mercadopago.com.co", "sandbox.mercadopago.com",
@@ -52,34 +54,72 @@ function localBackendOrigin(backend: string): string | null {
   return url.origin;
 }
 
-function backendRequest(backend: string, method: "GET" | "POST", mode: CheckoutMode, send: typeof fetch, token?: string) {
+function backendRequest(backend: string, send: typeof fetch, checkout?: { token: string; contact: CheckoutContact }) {
   return send(`${backend.replace(/\/$/, "")}/checkout/start`, {
-    method, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
-    headers: { "x-ferready-checkout-mode": mode, ...(token ? { "x-selection-token": token } : {}) },
+    cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000),
+    ...(checkout ? {
+      method: "POST",
+      headers: { "x-selection-token": checkout.token, "Content-Type": "application/json" },
+      body: JSON.stringify(checkout.contact),
+    } : { method: "GET" }),
   });
+}
+
+function logCheckout(method: "GET" | "POST", stage: string, status: number,
+  details: { upstreamStatus?: number; enabled?: boolean } = {}) {
+  if (process.env.NODE_ENV === "development") {
+    console.info("[checkout:storefront]", { method, stage, status, ...details });
+  }
 }
 
 export async function checkoutAvailability(mode: CheckoutMode | null, backend: string, send = fetch) {
   const origin = localBackendOrigin(backend);
-  if (mode && origin) {
-    try {
-      const response = await backendRequest(origin, "GET", mode, send);
-      if (response.ok) return json({ enabled: readCheckoutAvailability(await response.json()) });
-    } catch { /* Fail closed without exposing upstream details. */ }
+  if (!mode || !origin) {
+    logCheckout("GET", "availability", 200, { enabled: false });
+    return json({ enabled: false });
   }
-  return json({ enabled: false });
+  let upstreamStatus: number | undefined;
+  try {
+    const response = await backendRequest(origin, send);
+    upstreamStatus = response.status;
+    const enabled = response.ok && readCheckoutAvailability(await response.json());
+    logCheckout("GET", response.ok ? "availability" : "medusa_http_error", 200, { upstreamStatus, enabled });
+    return json({ enabled });
+  } catch {
+    logCheckout("GET", upstreamStatus === undefined ? "medusa_transport" : "medusa_response", 200, { upstreamStatus, enabled: false });
+    return json({ enabled: false });
+  }
 }
 
-async function hasEmptyPayload(request: Request) {
-  if (new URL(request.url).search) return false;
+const maxContactBytes = 4096;
+
+async function readContactPayload(request: Request) {
+  const mediaType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  const length = request.headers.get("content-length");
+  if (new URL(request.url).search || mediaType !== "application/json" || !request.body ||
+      (length !== null && (!/^\d+$/.test(length) || Number(length) > maxContactBytes))) return null;
+
+  // Content-Length is only an early check. Enforce the byte budget even for streamed bodies.
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(maxContactBytes);
+  let size = 0;
   try {
-    const body = await request.text();
-    if (!body) return true;
-    if (body.length > 512) return false;
-    const data = record(JSON.parse(body));
-    return data !== null && Object.keys(data).length === 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > maxContactBytes) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+    const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size));
+    return parseCheckoutContact(JSON.parse(body));
   } catch {
-    return false;
+    return null;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -89,21 +129,33 @@ export async function checkoutStart(request: Request, options: {
   origin: string;
   readToken: () => Promise<string | undefined>;
 }, send = fetch) {
-  const message = "No pudimos iniciar el pago. Intenta de nuevo.";
+  const failure = (stage: string, status: number, details?: { upstreamStatus: number }) => {
+    logCheckout("POST", stage, status, details);
+    return json({ message: CHECKOUT_START_ERROR }, status);
+  };
   const backend = localBackendOrigin(options.backend);
-  if (!options.mode || !backend) return json({ message }, 404);
-  if (!options.origin || request.headers.get("origin") !== options.origin) return json({ message }, 403);
+  if (!options.mode || !backend) return failure("configuration", 404);
+  if (!options.origin || request.headers.get("origin") !== options.origin) return failure("origin", 403);
+  let stage = "session";
   try {
     const token = await options.readToken();
-    if (!token || !/^[a-f0-9]{64}$/.test(token)) return json({ message }, 401);
-    if (!(await hasEmptyPayload(request))) return json({ message }, 400);
+    if (!token || !/^[a-f0-9]{64}$/.test(token)) return failure("session", 401);
+    const contact = await readContactPayload(request);
+    if (!contact) return failure("request_payload", 400);
 
-    const response = await backendRequest(backend, "POST", options.mode, send, token);
-    if (!response.ok) return json({ message }, response.status >= 400 && response.status < 500 ? response.status : 503);
+    stage = "medusa_transport";
+    const response = await backendRequest(backend, send, { token, contact });
+    if (!response.ok) {
+      const status = response.status >= 400 && response.status < 500 ? response.status : 503;
+      return failure("medusa_http_error", status, { upstreamStatus: response.status });
+    }
+    stage = "medusa_response";
     const result = parseCheckoutStart(await response.json().catch(() => null));
-    return result?.mode === options.mode ? json(result) : json({ message }, 502);
+    if (result?.mode !== options.mode) return failure(stage, 502, { upstreamStatus: response.status });
+    logCheckout("POST", "checkout_ready", 200, { upstreamStatus: response.status });
+    return json(result);
   } catch {
-    return json({ message }, 503);
+    return failure(stage, 503);
   }
 }
 
@@ -119,15 +171,18 @@ export function canStartCheckout({ selection, enabled, ready, busy, error, cart,
       item.slug === slug && item.quantity === quantity && positiveInteger(item.unit_price) && positiveInteger(item.total)));
 }
 
-export async function submitCheckout(allowed: boolean, active: { current: AbortController | null },
+export async function submitCheckout(allowed: boolean, details: unknown, active: { current: AbortController | null },
   onState: (state: CheckoutState) => void, navigate: (url: string) => void, send = fetch) {
   if (!allowed || active.current) return;
+  const contact = parseCheckoutContact(details);
+  if (!contact) return;
   const controller = new AbortController();
   active.current = controller;
   onState("pending");
   try {
     const response = await send(CHECKOUT_START_PATH, {
       method: "POST", mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "error",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(contact),
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
     });
     const result = response.ok ? parseCheckoutStart(await response.json()) : null;

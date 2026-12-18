@@ -11,8 +11,14 @@ const hosted = {
   mode: 'mercadopago', checkout_url: 'https://www.mercadopago.com.co/checkout/v1/redirect?order_id=order-fixture',
   total: 20000, currency: 'COP',
 };
-const post = ({ from = origin, body, query = '' } = {}) => new Request(`${origin}/api/checkout/start${query}`, {
-  method: 'POST', headers: { ...(from ? { origin: from } : {}), 'x-selection-token': 'ignored', authorization: 'ignored' }, body,
+const contact = {
+  email: 'buyer@example.test',
+  address: { state: 'Distrito de prueba', city: 'Ciudad de prueba', street_name: 'Calle 10', street_number: '12-34', neighborhood: 'Barrio de prueba', zip_code: '011111' },
+};
+const post = ({ from = origin, body = JSON.stringify(contact), query = '', media = 'application/json', headers = {} } = {}) => new Request(`${origin}/api/checkout/start${query}`, {
+  method: 'POST', headers: { ...(from ? { origin: from } : {}), ...(media ? { 'content-type': media } : {}),
+    'x-selection-token': 'ignored', authorization: 'ignored', cookie: 'ferready-selection=ignored', ...headers }, body,
+  ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
 });
 const options = { mode: 'mercadopago', backend, origin, readToken: async () => token };
 
@@ -53,7 +59,7 @@ test('GET is anonymous, no-store and returns only a strict boolean', async () =>
       calls += 1;
       assert.equal(url, `${backend}/checkout/start`);
       assert.equal(init.method, 'GET');
-      assert.deepEqual([...new Headers(init.headers)], [['x-ferready-checkout-mode', 'mercadopago']]);
+      assert.deepEqual([...new Headers(init.headers)], []);
       assert.equal(init.redirect, 'error');
       return makeResponse();
     });
@@ -62,6 +68,36 @@ test('GET is anonymous, no-store and returns only a strict boolean', async () =>
     assert.equal(result.headers.get('cache-control'), 'no-store');
     assert.equal(result.headers.get('set-cookie'), null);
     assert.deepEqual(await result.json(), { enabled });
+  }
+});
+
+test('local diagnostics distinguish GET availability, a Medusa HTTP error and a transport error', async () => {
+  const runtime = process.env.NODE_ENV;
+  const originalLog = console.info;
+  const calls = [];
+  try {
+    process.env.NODE_ENV = 'development';
+    console.info = (...args) => calls.push(args);
+    const available = await checkoutAvailability(options.mode, backend, () => Response.json({ enabled: true }));
+    assert.deepEqual(await available.json(), { enabled: true });
+    const upstreamError = await checkoutStart(post(), options, () => new Response(contact.email, { status: 503 }));
+    assert.equal(upstreamError.status, 503);
+    assert.deepEqual(Object.keys(await upstreamError.json()), ['message']);
+    const networkError = await checkoutStart(post(), options, () => { throw new Error(contact.email); });
+    assert.equal(networkError.status, 503);
+    assert.deepEqual(Object.keys(await networkError.json()), ['message']);
+    assert.deepEqual(calls, [
+      ['[checkout:storefront]', { method: 'GET', stage: 'availability', status: 200, upstreamStatus: 200, enabled: true }],
+      ['[checkout:storefront]', { method: 'POST', stage: 'medusa_http_error', status: 503, upstreamStatus: 503 }],
+      ['[checkout:storefront]', { method: 'POST', stage: 'medusa_transport', status: 503 }],
+    ]);
+    process.env.NODE_ENV = 'production';
+    await checkoutAvailability(null, backend, () => { throw new Error('no upstream request expected'); });
+    assert.equal(calls.length, 3);
+  } finally {
+    console.info = originalLog;
+    if (runtime === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = runtime;
   }
 });
 
@@ -81,15 +117,13 @@ test('uses the normalized loopback origin for availability and checkout start', 
   assert.deepEqual(calls, ['GET', 'POST']);
 });
 
-test('POST rejects other origins, missing or malformed ownership and all supplied cart fields', async () => {
+test('POST rejects other origins and missing or malformed ownership', async () => {
   let calls = 0;
   const send = () => { calls += 1; return Response.json(hosted); };
   for (const [request, readToken, status] of [
     [post({ from: '' }), options.readToken, 403], [post({ from: `${origin}/` }), options.readToken, 403],
     [post({ from: 'https://other.example.test' }), options.readToken, 403],
     [post(), async () => undefined, 401], [post(), async () => 'invalid', 401],
-    [post({ query: '?cart_id=browser' }), options.readToken, 400],
-    ...['{"cart_id":"browser"}', '{"total":1}', '{"client_credentials":"browser"}', 'null', '[]', ' ', '{', '{}'.padStart(513)].map(body => [post({ body }), options.readToken, 400]),
   ]) {
     const result = await checkoutStart(request, { ...options, readToken }, send);
     assert.equal(result.status, status);
@@ -98,17 +132,68 @@ test('POST rejects other origins, missing or malformed ownership and all supplie
   assert.equal(calls, 0);
 });
 
-test('POST forwards only existing ownership, never a body, and projects the response', async () => {
-  for (const body of [undefined, ' { } ']) {
-    const request = post({ body });
+test('POST rejects missing, extra, nested, malformed, non-JSON or oversized contact before transport', async () => {
+  const withAddress = patch => ({ ...contact, address: { ...contact.address, ...patch } });
+  const invalid = [
+    null, [], {}, { email: contact.email }, { address: contact.address }, { ...contact, address: [] },
+    ...['state', 'city'].map(key => withAddress({ [key]: undefined })),
+    ...['cart_id', 'total', 'currency', 'client_credentials', 'payer'].map(key => ({ ...contact, [key]: 'browser' })),
+    withAddress({ country_code: 'CO' }), withAddress({ street_name: { value: 'Calle 10' } }),
+    withAddress({ street_number: 18 }), withAddress({ neighborhood: '   ' }), withAddress({ state: 'x'.repeat(300) }),
+    withAddress({ city: 'Ciudad\nPrueba' }), withAddress({ complement: '\u2028Prueba' }),
+    withAddress({ complement: null }), withAddress({ complement: '  ' }), withAddress({ complement: 'x'.repeat(121) }),
+    ...['11111', '1111111', '111 111', 'ABCDEF'].map(zip_code => withAddress({ zip_code })),
+    ...['buyer', 'buyer@example', 'buyer example@example.test', '.buyer@example.test', 'buyer@example.test\n', `${'a'.repeat(242)}@example.test`]
+      .map(email => ({ ...contact, email })),
+  ];
+  let canceled = false;
+  const oversizedStream = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode(JSON.stringify(contact).padStart(5000))); },
+    cancel() { canceled = true; },
+  });
+  const requests = [
+    ...invalid.map(value => post({ body: JSON.stringify(value) })),
+    ...[null, '', ' ', '{', JSON.stringify(contact).padStart(5000)].map(body => post({ body })),
+    ...['', 'text/plain', 'application/x-www-form-urlencoded', 'application/jsonish'].map(media => post({ media })),
+    post({ query: '?cart_id=browser' }), post({ headers: { 'content-length': '5000' } }), post({ body: oversizedStream }),
+  ];
+  let calls = 0;
+  for (const request of requests) {
+    const result = await checkoutStart(request, options, () => { calls += 1; return Response.json(hosted); });
+    assert.equal(result.status, 400);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.equal(result.headers.get('set-cookie'), null);
+    assert.deepEqual(await result.json(), { message: 'No pudimos iniciar el pago. Intenta de nuevo.' });
+  }
+  assert.equal(calls, 0);
+  assert.equal(canceled, true);
+});
+
+test('POST forwards only the supplied locality when the extra address fields are omitted', async () => {
+  const minimal = { email: contact.email, address: { state: contact.address.state, city: contact.address.city } };
+  let calls = 0;
+  const result = await checkoutStart(post({ body: JSON.stringify(minimal) }), options, (_url, init) => {
+    calls += 1;
+    assert.deepEqual(JSON.parse(init.body), minimal);
+    return Response.json(hosted);
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), hosted);
+  assert.equal(calls, 1);
+});
+
+test('POST forwards canonical contact with only existing ownership and JSON headers, and projects the response', async () => {
+  for (const complement of [undefined, ' Apto. 2 ']) {
+    const body = JSON.stringify({ email: ` ${contact.email} `, address: { ...contact.address, city: ` ${contact.address.city} `, complement } });
+    const request = post({ body, media: 'application/json; charset=utf-8' });
     request.headers.set('x-ferready-checkout-mode', 'test');
     const result = await checkoutStart(request, options, (url, init) => {
       assert.equal(url, `${backend}/checkout/start`);
       assert.equal(init.method, 'POST');
-      assert.deepEqual([...new Headers(init.headers)], [['x-ferready-checkout-mode', 'mercadopago'], ['x-selection-token', token]]);
+      assert.deepEqual([...new Headers(init.headers)], [['content-type', 'application/json'], ['x-selection-token', token]]);
       assert.equal(init.cache, 'no-store');
       assert.equal(init.redirect, 'error');
-      assert.equal(init.body, undefined);
+      assert.deepEqual(JSON.parse(init.body), { ...contact, address: { ...contact.address, ...(complement?.trim() ? { complement: complement.trim() } : {}) } });
       return Response.json({ ...hosted, order_id: 'ignored', credential: 'ignored' }, { headers: { 'Set-Cookie': 'ignored=1' } });
     });
     assert.equal(result.status, 200);
@@ -165,7 +250,7 @@ test('checkout stays disabled for demo, availability off, empty, pending or busy
   ]) assert.equal(canStartCheckout({ ...ready, ...patch }), false);
 });
 
-test('client submits no data, guards duplicate clicks, reports errors and retries to a validated URL', async () => {
+test('client submits only valid contact, guards duplicate clicks, reports errors and retries to a validated URL', async () => {
   const active = { current: null };
   const states = [], destinations = [];
   let calls = 0, reply;
@@ -175,20 +260,28 @@ test('client submits no data, guards duplicate clicks, reports errors and retrie
     calls += 1;
     assert.equal(url, '/api/checkout/start');
     assert.equal(init.method, 'POST');
+    assert.equal(init.mode, 'same-origin');
     assert.equal(init.credentials, 'same-origin');
-    assert.equal(init.body, undefined);
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'error');
+    assert.deepEqual([...new Headers(init.headers)], [['content-type', 'application/json']]);
+    assert.deepEqual(JSON.parse(init.body), contact);
     return new Promise(resolve => { reply = resolve; });
   };
-  await submitCheckout(false, active, onState, navigate, send);
-  const first = submitCheckout(true, active, onState, navigate, send);
-  await submitCheckout(true, active, onState, navigate, send);
+  await submitCheckout(false, contact, active, onState, navigate, send);
+  await submitCheckout(true, null, active, onState, navigate, send);
+  await submitCheckout(true, { ...contact, total: 1 }, active, onState, navigate, send);
+  assert.equal(calls, 0);
+  assert.deepEqual(states, []);
+  const first = submitCheckout(true, contact, active, onState, navigate, send);
+  await submitCheckout(true, contact, active, onState, navigate, send);
   assert.equal(calls, 1);
   assert.deepEqual(states, ['pending']);
   reply(Response.json({ ...hosted, checkout_url: '//other.example.test' }));
   await first;
   assert.deepEqual(destinations, []);
   assert.deepEqual(states, ['pending', 'error']);
-  const retry = submitCheckout(true, active, onState, navigate, send);
+  const retry = submitCheckout(true, contact, active, onState, navigate, send);
   reply(Response.json(hosted));
   await retry;
   assert.equal(calls, 2);
@@ -199,7 +292,7 @@ test('client does not navigate to local preview URLs or accept legacy response m
   for (const payload of [...legacyPayloads, ...localPreviewPaths.map(checkout_url => ({ ...hosted, checkout_url }))]) {
     const active = { current: null };
     const states = [], destinations = [];
-    await submitCheckout(true, active, state => states.push(state), url => destinations.push(url),
+    await submitCheckout(true, contact, active, state => states.push(state), url => destinations.push(url),
       () => Response.json(payload));
     assert.deepEqual(destinations, [], JSON.stringify(payload));
     assert.deepEqual(states, ['pending', 'error']);

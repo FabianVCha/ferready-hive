@@ -26,6 +26,7 @@ test("local startup loads only checkout settings and stays off, even without an 
       writeFileSync(path, dotenv({ ...base, MERCADOPAGO_ACCESS_TOKEN: key, FERREADY_CHECKOUT_MODE: mode }));
       assert.deepEqual(readLocalCheckoutEnv(path), {
         FERREADY_CHECKOUT_MODE: "mercadopago", MERCADOPAGO_ACCESS_TOKEN: key,
+        STOREFRONT_ORIGIN: base.STOREFRONT_ORIGIN,
         HOST: "127.0.0.1", NODE_ENV: "development",
       });
     }
@@ -89,11 +90,14 @@ test("only the dev child receives the fixture, after the local database guard", 
     }
     const testOverlay = dotenv({ ...base, MERCADOPAGO_ACCESS_TOKEN: "fixture-checkout", FERREADY_CHECKOUT_MODE: "live" });
     writeFileSync(fixture, testOverlay);
-    const hosted = launch("dev", "127.0.0.1", { HOST: "0.0.0.0", FERREADY_CHECKOUT_MODE: "off" });
+    const hosted = launch("dev", "127.0.0.1", {
+      HOST: "0.0.0.0", FERREADY_CHECKOUT_MODE: "off", STOREFRONT_ORIGIN: "http://localhost:8100",
+    });
     assert.equal(hosted.status, 0, hosted.stderr);
     assert.equal(hosted.stderr, "");
     assert.deepEqual(JSON.parse(hosted.stdout.split(/\r?\n/, 2)[1]), {
       ...database, FERREADY_CHECKOUT_MODE: "mercadopago", MERCADOPAGO_ACCESS_TOKEN: "fixture-checkout",
+      STOREFRONT_ORIGIN: base.STOREFRONT_ORIGIN,
       HOST: "127.0.0.1", NODE_ENV: "development",
     });
     const rejected = launch("dev", "0.0.0.0");
@@ -106,6 +110,12 @@ test("only the dev child receives the fixture, after the local database guard", 
     assert.equal(nonDevelopment.stdout, "");
     assert.match(nonDevelopment.stderr, /Local checkout requires NODE_ENV=development/);
     assert.equal(readFileSync(fixture, "utf8"), testOverlay);
+
+    writeFileSync(fixture, dotenv({ MERCADOPAGO_ACCESS_TOKEN: "fixture-checkout", FERREADY_CHECKOUT_MODE: "live" }));
+    const inherited = launch("dev", "127.0.0.1", { STOREFRONT_ORIGIN: "http://localhost:8100" });
+    assert.equal(inherited.status, 0, inherited.stderr);
+    assert.equal(JSON.parse(inherited.stdout.split(/\r?\n/, 2)[1]).STOREFRONT_ORIGIN, "http://localhost:8100");
+    writeFileSync(fixture, testOverlay);
 
     for (const command of ["dev", "migrate"]) {
       const failed = launch(command, "127.0.0.1", { FIXTURE_NO_INSPECT: "1" });
