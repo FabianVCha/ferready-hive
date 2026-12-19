@@ -27,6 +27,38 @@ const result = {
 };
 const transport = () => jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
 
+describe("canonical Order transport", () => {
+  it("GETs the original signed ID at the fixed authenticated endpoint without a body", async () => {
+    const send = transport().mockResolvedValue(Response.json({ id: "ORDSYNTHETIC" }));
+    await expect(new MercadoPagoClient("fixture-token", send).getOrder("ordSynthetic")).resolves.toEqual({ id: "ORDSYNTHETIC" });
+    expect(send).toHaveBeenCalledWith("https://api.mercadopago.com/v1/orders/ordSynthetic", {
+      method: "GET", redirect: "error", signal: expect.any(AbortSignal),
+      headers: { Authorization: "Bearer fixture-token", Accept: "application/json" },
+    });
+  });
+
+  it.each([401, 403, 404, 429, 499, 500])("does not read or relay a provider failure (%s)", async status => {
+    const response = new Response("private synthetic response", { status });
+    const json = jest.spyOn(response, "json");
+    const read = jest.spyOn(response.body!, "getReader");
+    const send = transport().mockResolvedValue(response);
+    await expect(new MercadoPagoClient("fixture-token", send).getOrder("ORDSYNTHETIC"))
+      .rejects.toMatchObject({ code: "http_error", status, message: "Mercado Pago request failed" });
+    expect(json).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed or non-200 successful responses and unsafe path IDs", async () => {
+    const send = transport().mockResolvedValueOnce(new Response("not JSON"))
+      .mockResolvedValueOnce(Response.json({ id: "ORDSYNTHETIC" }, { status: 201 }));
+    const client = new MercadoPagoClient("fixture-token", send);
+    await expect(client.getOrder("ORDSYNTHETIC?private=1")).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(client.getOrder("ORDSYNTHETIC")).rejects.toMatchObject({ code: "invalid_response" });
+    await expect(client.getOrder("ORDSYNTHETIC")).rejects.toMatchObject({ code: "invalid_response" });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("Mercado Pago Checkout Pro Orders", () => {
   it("posts the typed COP order and returns only the order identifier and public checkout data", async () => {
     const order = buildOrder({ ...snapshot, payerAddress });

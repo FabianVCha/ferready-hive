@@ -1,14 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { BigNumber, ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
-import { buildOrder, MercadoPagoClient, parseCheckoutReturnOrigin, type OrderSnapshot } from "../../../lib/mercadopago/client";
+import { buildOrder, isCheckoutUrl, isMercadoPagoAccessToken, MercadoPagoClient, parseCheckoutReturnOrigin, type OrderSnapshot } from "../../../lib/mercadopago/client";
+import { isSellerId } from "../../../lib/mercadopago/order-status";
+import { bindCreatedOrder, reserveAttempt, type PaidCartSnapshot } from "../../../modules/mercadopago-webhook/attempts";
 import { SELECTION_CART_MODULE } from "../../../modules/selection-cart";
 import type SelectionCartService from "../../../modules/selection-cart/service";
 import { localCatalogContext } from "../../../scripts/ferready-first15-local-context";
 import { HANDLES } from "../../../scripts/ferready-first15-plan";
 import { cartContact, type CheckoutContact } from "./contact";
 
-type Config = { accessToken: string; returnOrigin: string };
+type Config = { accessToken: string; returnOrigin: string; sellerId?: string };
 type NativeLine = {
   id: string; product_id: string; variant_id: string; product_handle: string; product_title: string;
   quantity: number; unit_price: unknown; total: unknown;
@@ -33,8 +35,10 @@ export function checkoutConfig(): Config | null {
   if (!returnOrigin) return null;
   const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
   // Treat the token as opaque; only reject whitespace, controls and non-byte characters.
-  if (!accessToken || /[\s\x00-\x1f\x7f-\x9f\u0100-\uffff]/.test(accessToken)) return null;
-  return { accessToken, returnOrigin };
+  if (!isMercadoPagoAccessToken(accessToken)) return null;
+  const sellerId = process.env.MERCADOPAGO_RECONCILIATION_SELLER_ID || undefined;
+  if (sellerId !== undefined && !isSellerId(sellerId)) return null;
+  return { accessToken, returnOrigin, sellerId };
 }
 
 export class CheckoutError extends Error {
@@ -61,31 +65,37 @@ function digest(value: string): string {
 
 // A cached destination must still meet the client's redirect boundary.
 function isStoredDestination(destination: CheckoutAttempt["destination"]): destination is NonNullable<CheckoutAttempt["destination"]> {
-  if (!destination || typeof destination.id !== "string" || !/^ORD[A-Z0-9]+$/.test(destination.id) ||
-      typeof destination.url !== "string") return false;
-  const url = URL.parse(destination.url);
-  return !!url && url.protocol === "https:" && /^(www|sandbox)\.mercadopago\.com(?:\.co)?$/.test(url.hostname) &&
-    !url.username && !url.password && !url.port;
+  return !!destination && typeof destination.id === "string" && /^ORD[A-Z0-9]+$/.test(destination.id) && isCheckoutUrl(destination.url);
 }
 
-async function createOrReuseCheckout(scope: MedusaContainer, cart: NativeCart, accessToken: string,
-  snapshot: Snapshot, fingerprint: string, contact: CheckoutContact) {
+async function createOrReuseCheckout(scope: MedusaContainer, cart: NativeCart, config: Config,
+  snapshot: Snapshot, paidCart: PaidCartSnapshot, fingerprint: string) {
   const stored = cart.metadata?.[ATTEMPT] as CheckoutAttempt | undefined;
   if (stored !== undefined) {
     requireCart(stored && stored.fingerprint === fingerprint && typeof stored.key === "string" &&
       /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(stored.key) && stored.key.length === 36);
     if (stored.destination !== undefined) {
       requireCart(isStoredDestination(stored.destination));
-      return stored.destination.url;
+      if (!config.sellerId) return stored.destination.url;
     }
   }
   const attempt = stored ?? { key: randomUUID(), fingerprint };
-  const order = buildOrder({ ...snapshot, attemptId: attempt.key });
   const cartService = scope.resolve(Modules.CART);
   const metadataFor = (value: CheckoutAttempt) => ({ ...cart.metadata, [ATTEMPT]: value });
   // Reserve the UUID and save its buyer details in one native cart update before transport.
-  if (!stored) await cartService.updateCarts(cart.id, { ...cartContact(contact), metadata: metadataFor(attempt) });
-  const response = await new MercadoPagoClient(accessToken).createOrder(order, attempt.key);
+  if (!stored) await cartService.updateCarts(cart.id, { ...cartContact(paidCart.contact), metadata: metadataFor(attempt) });
+  const db = config.sellerId ? scope.resolve(ContainerRegistrationKeys.PG_CONNECTION) : undefined;
+  if (config.sellerId) {
+    if (!db) throw new Error("Attempt repository unavailable");
+    requireCart(await reserveAttempt(db, {
+      external_reference: attempt.key, cart_id: cart.id, fingerprint, expected_seller: config.sellerId,
+      expected_amount: String(snapshot.total), currency: "COP", cart_snapshot: paidCart,
+    }, attempt.destination?.id));
+  }
+  if (attempt.destination) return attempt.destination.url;
+  const order = buildOrder({ ...snapshot, attemptId: attempt.key });
+  const response = await new MercadoPagoClient(config.accessToken).createOrder(order, attempt.key, config.sellerId);
+  if (db) requireCart(await bindCreatedOrder(db, attempt.key, response.id));
   await cartService.updateCarts(cart.id, { metadata: metadataFor({ ...attempt, destination: { id: response.id, url: response.checkout_url } }) });
   return response.checkout_url;
 }
@@ -135,15 +145,19 @@ export async function startCheckout(scope: MedusaContainer, hash: string, config
       const unitPrice = cop(item.unit_price);
       requireCart(item.id && typeof item.product_title === "string" && item.product_title.trim() &&
         Number.isSafeInteger(item.quantity) && item.quantity > 0 && unitPrice > 0 && cop(item.total) === item.quantity * unitPrice);
-      return { id: item.id, handle: item.product_handle, variant: item.variant_id, title: item.product_title,
+      return { id: item.id, product_id: item.product_id, handle: item.product_handle, variant: item.variant_id, title: item.product_title,
         quantity: item.quantity, unitPrice };
     }).sort((a, b) => a.id.localeCompare(b.id));
     const total = cop(cart.total);
     requireCart(total > 0 && total === cop(cart.subtotal) && total === lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0));
-    const snapshot = { total, lines, payerEmail: contact.email, payerAddress: contact.address, returnOrigin: config.returnOrigin };
-    // v4 adds the return URLs. An older key must not dispatch this new body or reuse an old checkout URL.
-    const fingerprint = digest(JSON.stringify(["v4", cart.id, cart.region_id, channel, digest(config.accessToken), snapshot]));
-    const checkout_url = await createOrReuseCheckout(scope, cart, config.accessToken, snapshot, fingerprint, contact);
+    const snapshot = { total, lines: lines.map(({ product_id: _productId, ...line }) => line),
+      payerEmail: contact.email, payerAddress: contact.address, returnOrigin: config.returnOrigin };
+    const paidCart = { region_id: cart.region_id, sales_channel_id: channel, lines, contact };
+    // Keep local v4 unchanged. Do not upgrade an unverified local order or move attempts between seller accounts.
+    const fingerprint = digest(JSON.stringify(config.sellerId
+      ? ["v5", cart.id, config.sellerId, digest(config.accessToken), config.returnOrigin, total, paidCart]
+      : ["v4", cart.id, cart.region_id, channel, digest(config.accessToken), snapshot]));
+    const checkout_url = await createOrReuseCheckout(scope, cart, config, snapshot, paidCart, fingerprint);
     return { mode: CHECKOUT_MODE, checkout_url, total, currency: "COP" as const };
   }, { timeout: 10 });
 }

@@ -12,6 +12,7 @@ module.exports = defineConfig({
     { resolve: "./src/modules/selection-cart" },
     { resolve: "./src/modules/order-intake" },
     { resolve: "./src/modules/commerce-cart" },
+    { resolve: "./src/modules/mercadopago-webhook" },
   ],
   projectConfig: {
     databaseUrl: process.env.DATABASE_URL,

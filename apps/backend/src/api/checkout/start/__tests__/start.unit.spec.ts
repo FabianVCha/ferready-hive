@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http";
 import type { UpdateCartDataDTO } from "@medusajs/framework/types";
-import { BigNumber } from "@medusajs/framework/utils";
+import { BigNumber, ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { MercadoPagoClient } from "../../../../lib/mercadopago/client";
+import { ATTEMPTS, type PaymentAttempt } from "../../../../modules/mercadopago-webhook/attempts";
 import { HANDLES } from "../../../../scripts/ferready-first15-plan";
 import { GET, POST } from "../route";
 import middlewares from "../../../middlewares";
@@ -59,7 +60,7 @@ afterEach(() => {
   process.env = originalEnv;
 });
 
-function harness() {
+function harness(db?: (table: string) => unknown) {
   const binding = { id: `cbs_${hash}`, session_hash: hash, cart_id: "cart-owned", pending_items: { items: [] as unknown[] } };
   const item = { id: "line-owned", product_id: "product", variant_id: "variant", product_handle: handle,
     product_title: "Approved product", quantity: 2, unit_price: 10_000 as number | BigNumber, total: 20_000 as number | BigNumber };
@@ -93,6 +94,7 @@ function harness() {
     query: { graph }, cart: { updateCarts }, locking: { execute }, selectionCart: { listCartSessions },
     store: { listStores: async () => [{ default_sales_channel_id: "channel" }] },
     region: { listRegions: async () => [{ id: "region", currency_code: "cop" }] },
+    [ContainerRegistrationKeys.PG_CONNECTION]: db,
   };
   const resolve = jest.fn((key: keyof typeof services) => services[key]);
   async function request(method = POST, body: unknown = contact, session: unknown = token, headers = {}) {
@@ -484,5 +486,70 @@ test("does not start transport unless the attempt was saved", async () => {
   h.updateCarts.mockRejectedValueOnce(new Error("Synthetic write failure"));
   expect(await h.request()).toEqual([503, { message: "Checkout is unavailable" }]);
   expect(h.cart).toMatchObject({ metadata: { unrelated: "keep" }, email: null, shipping_address: null });
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("a configured reconciliation seller fails closed on durable reservation failure before POST", async () => {
+  process.env.MERCADOPAGO_RECONCILIATION_SELLER_ID = "900000001";
+  const h = harness();
+  send.mockImplementation(async (_input, init) => providerResponse(init, { id: "ORDFIXTURE" }));
+  expect(await h.request()).toEqual([503, { message: "Checkout is unavailable" }]);
+  expect(h.resolve.mock.calls.flat()).toContain(ContainerRegistrationKeys.PG_CONNECTION);
+  expect(send).not.toHaveBeenCalled();
+});
+
+test("configured checkout reserves before POST, compares retries and binds the returned ID before redirect", async () => {
+  const seller = "900000001";
+  process.env.MERCADOPAGO_RECONCILIATION_SELLER_ID = seller;
+  let row: Partial<PaymentAttempt> | undefined;
+  const table = jest.fn((name: string) => {
+    expect(name).toBe(ATTEMPTS);
+    return {
+      insert: (candidate: PaymentAttempt) => ({ onConflict: () => ({ ignore: async () => { row ??= { ...candidate, state: "reserved" }; } }) }),
+      where: ({ external_reference }: { external_reference: string }) => ({
+        first: async () => row?.external_reference === external_reference ? row : undefined,
+        whereNull: () => ({ update: async (binding: Partial<PaymentAttempt>) => {
+          if (!row || row.external_reference !== external_reference || row.provider_order_id) return 0;
+          row = { ...row, ...binding };
+          return 1;
+        } }),
+      }),
+    };
+  });
+  const h = harness(table);
+  const success = [200, { mode: "mercadopago", checkout_url: checkoutUrl, total: 20_000, currency: "COP" }];
+  send.mockRejectedValueOnce(new Error("synthetic lost create response")).mockImplementationOnce(async (_input, init) => {
+    expect(row).toMatchObject({ state: "reserved", external_reference: new Headers(init?.headers).get("X-Idempotency-Key"),
+      cart_id: h.cart.id, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/), expected_amount: "20000", currency: "COP", expected_seller: seller,
+      cart_snapshot: { region_id: h.cart.region_id, sales_channel_id: h.cart.sales_channel_id,
+        lines: [{ id: h.item.id, product_id: h.item.product_id, variant: h.item.variant_id, handle, title: h.item.product_title, quantity: 2, unitPrice: 10000 }],
+        contact },
+    });
+    return Response.json({ ...await providerResponse(init, { id: "ORDFIXTURE" }).json(), type: "online", user_id: seller, country_code: "COL" });
+  });
+  expect(await h.request()).toEqual([503, { message: "Checkout is unavailable" }]);
+  const saved = row!;
+  row = { ...saved, expected_amount: "21000" };
+  expect(await h.request()).toEqual(conflict);
+  expect(send).toHaveBeenCalledTimes(1);
+  row = saved;
+  expect(await h.request()).toEqual(success);
+  expect(row).toMatchObject({ provider_order_id: "ordfixture", provider_order_id_raw: "ORDFIXTURE", state: "reserved" });
+  expect(await h.request()).toEqual(success);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[0][1]).toMatchObject({ body: send.mock.calls[1][1]?.body });
+  expect(log.mock.calls.flat()).not.toContain("[checkout:mercadopago] POST /v1/orders body (redacted)");
+  delete process.env.MERCADOPAGO_RECONCILIATION_SELLER_ID;
+  expect(await h.request()).toEqual(conflict);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test("a reconciliation seller does not turn on the public production checkout", async () => {
+  process.env.MERCADOPAGO_RECONCILIATION_SELLER_ID = "900000001";
+  process.env.NODE_ENV = "production";
+  const h = harness();
+  expect(await h.request(GET)).toEqual([200, { enabled: false }]);
+  expect(await h.request()).toEqual([503, { message: "Checkout is unavailable" }]);
+  expect(h.resolve).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });

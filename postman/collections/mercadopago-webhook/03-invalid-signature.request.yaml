@@ -1,0 +1,18 @@
+$kind: http-request
+name: Signed order ID changed in transit
+method: POST
+order: 3000
+url: '{{storefront_url}}/api/webhooks/mercadopago?data.id=ORDSynthetic43&type=order'
+queryParams:
+  data.id: ORDSynthetic43
+  type: order
+headers:
+  x-request-id: fixture-request-1
+  x-signature: '{{fixture_signature}}'
+settings:
+  followRedirects: false
+  disableCookies: true
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Changing the signed ID is rejected with 401', () => pm.response.to.have.status(401));

@@ -21,6 +21,7 @@ export default defineMiddlewares({
     { matcher: nativeCartMatcher, middlewares: [protectNativeCommerceCart] },
     { matcher: nativeCartRelatedMatcher, middlewares: [protectNativeCommerceCart] },
     { method: ['POST'], matcher: '/webhooks/orders/v1', bodyParser: false },
+    { method: ['POST'], matcher: '/webhooks/mercadopago', bodyParser: false },
     { method: ['PATCH'], matcher: '/admin/received-orders/:id', bodyParser: false },
     {
       method: ['POST'],

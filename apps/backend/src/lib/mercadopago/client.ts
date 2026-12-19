@@ -1,5 +1,7 @@
+import { isReconcilableOrderId } from "./order-status";
+
 const ordersEndpoint = "https://api.mercadopago.com/v1/orders";
-const checkoutHosts = new Set(["www.mercadopago.com.co", "www.mercadopago.com", "sandbox.mercadopago.com.co", "sandbox.mercadopago.com"]);
+const checkoutHosts = new Set(["mercadopago.com.co", "www.mercadopago.com.co", "www.mercadopago.com", "sandbox.mercadopago.com.co", "sandbox.mercadopago.com"]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface OrderItem {
@@ -166,7 +168,7 @@ async function readValidationCodes(response: Response): Promise<ValidationCode[]
 
 export class MercadoPagoError extends Error {
   constructor(readonly code: "invalid_request" | "invalid_response" | "unavailable" | "http_error",
-    readonly status?: number, readonly providerCodes?: readonly ValidationCode[]) {
+    readonly status?: number, readonly providerCodes?: readonly ValidationCode[], readonly retryAfterSeconds?: number) {
     super("Mercado Pago request failed");
   }
 }
@@ -198,34 +200,40 @@ function validateOrder(input: CreateOrderRequest, idempotencyKey: string): Creat
   }
 }
 
-function isCheckoutUrl(value: unknown): value is string {
+export function isCheckoutUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const url = URL.parse(value);
   return !!url && url.protocol === "https:" && checkoutHosts.has(url.hostname) && !url.username && !url.password && !url.port;
 }
 
-function readOrder(input: unknown, sent: CreateOrderRequest): CreateOrderResponse {
+function readOrder(input: unknown, sent: CreateOrderRequest, expectedSeller?: string): CreateOrderResponse {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid order response");
-  const { id, status, checkout_url, external_reference, total_amount, currency } = input as Record<string, unknown>;
+  const { id, status, checkout_url, external_reference, total_amount, currency, type, user_id, country_code } = input as Record<string, unknown>;
   if (typeof id !== "string" || !/^ORD[A-Z0-9]+$/.test(id) || !isText(status) || !isCheckoutUrl(checkout_url) ||
       external_reference !== sent.external_reference || currency !== "COP" || typeof total_amount !== "string" ||
       readCop(total_amount) !== readCop(sent.total_amount)) {
     throw new Error("Invalid order response");
   }
+  if (expectedSeller && (type !== "online" || user_id !== expectedSeller || country_code !== "COL" ||
+      !isReconcilableOrderId(id) || new URL(checkout_url).hostname.startsWith("sandbox."))) throw new Error("Invalid seller order");
   return { id, status, checkout_url, external_reference, total_amount, currency };
+}
+
+export function isMercadoPagoAccessToken(value: unknown): value is string {
+  return typeof value === "string" && !!value && !/[\s\x00-\x1f\x7f-\x9f\u0100-\uffff]/.test(value);
 }
 
 export class MercadoPagoClient {
   readonly #accessToken: string;
 
   constructor(accessToken: string, private readonly send: typeof fetch = fetch) {
-    if (!accessToken || /\s/.test(accessToken)) throw new MercadoPagoError("invalid_request");
+    if (!isMercadoPagoAccessToken(accessToken)) throw new MercadoPagoError("invalid_request");
     this.#accessToken = accessToken;
   }
 
-  async createOrder(request: CreateOrderRequest, idempotencyKey: string): Promise<CreateOrderResponse> {
+  async createOrder(request: CreateOrderRequest, idempotencyKey: string, expectedSeller?: string): Promise<CreateOrderResponse> {
     const body = validateOrder(request, idempotencyKey);
-    if (process.env.NODE_ENV === "development") {
+    if (!expectedSeller && process.env.NODE_ENV === "development") {
       console.info("[checkout:mercadopago] POST /v1/orders body (redacted)", JSON.stringify({
         type: body.type,
         processing_mode: body.processing_mode,
@@ -250,14 +258,43 @@ export class MercadoPagoClient {
       throw new MercadoPagoError("unavailable");
     }
     if (!response.ok) {
-      const providerCodes = response.status === 400 && process.env.NODE_ENV === "development"
+      const providerCodes = !expectedSeller && response.status === 400 && process.env.NODE_ENV === "development"
         ? await readValidationCodes(response).catch(() => [])
         : undefined;
       throw new MercadoPagoError("http_error", response.status, providerCodes);
     }
 
     try {
-      return readOrder(await response.json(), body);
+      return readOrder(await response.json(), body, expectedSeller);
+    } catch {
+      throw new MercadoPagoError("invalid_response", response.status);
+    }
+  }
+
+  async getOrder(id: string): Promise<unknown> {
+    if (typeof id !== "string" || !/^[A-Za-z0-9]{1,128}$/.test(id)) throw new MercadoPagoError("invalid_request");
+    let response: Response;
+    try {
+      response = await this.send(`${ordersEndpoint}/${id}`, {
+        method: "GET", redirect: "error", signal: AbortSignal.timeout(8000),
+        headers: { Authorization: `Bearer ${this.#accessToken}`, Accept: "application/json" },
+      });
+    } catch {
+      throw new MercadoPagoError("unavailable");
+    }
+    if (!response.ok) {
+      const hint = response.status === 429 ? response.headers.get("Retry-After") : null;
+      const seconds = hint && /^\d{1,9}$/.test(hint) ? Math.min(Number(hint), 3600) : undefined;
+      // Never parse a GET error body. Cancel it so the HTTP client can release resources.
+      void response.body?.cancel().catch(() => {});
+      throw new MercadoPagoError("http_error", response.status, undefined, seconds);
+    }
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      throw new MercadoPagoError("invalid_response", response.status);
+    }
+    try {
+      return await response.json();
     } catch {
       throw new MercadoPagoError("invalid_response", response.status);
     }
