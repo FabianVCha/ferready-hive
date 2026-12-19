@@ -12,6 +12,7 @@ import { SafeImage } from "./safe-image";
 import { AddButton } from "./selection-motion";
 import { useVisualCatalog, type DisplayProduct } from "./catalog-context";
 import { PendingPriceAdd } from "./selection-cart";
+import { PilotPurchase } from "./pilot-purchase";
 import { useCatalogRouteReady } from "./route-motion";
 
 export function ProductCard({ product, catalog = false }: { product: DisplayProduct; catalog?: boolean }) {
@@ -473,10 +474,10 @@ export function CatalogView({ category = "" }: { category?: string }) {
   );
 }
 
-export function ProductView({ product: initialProduct }: { product: DisplayProduct }) {
+export function ProductView({ product: initialProduct, pilot }: { product: DisplayProduct; pilot?: { quantity: number; reconfirm: boolean } }) {
   const { add, ready, eligibleSlugs } = useCart();
   const { products, informational, commerce } = useVisualCatalog();
-  const product = products.find(({ slug }) => slug === initialProduct.slug) ?? initialProduct;
+  const product = pilot ? initialProduct : products.find(({ slug }) => slug === initialProduct.slug) ?? initialProduct;
   const [quantity, setQuantity] = useState(1);
   const [zone, setZone] = useState("Bogotá");
   const [topic, setTopic] = useState<ProductTopic>("project");
@@ -497,21 +498,23 @@ export function ProductView({ product: initialProduct }: { product: DisplayProdu
         <span>/</span>
         <span>{product.brand}</span>
       </div>
-      <ProductJourney key={product.slug} product={product}>
+      <ProductJourney key={product.slug} product={product} pilot={Boolean(pilot)}>
         <div className="product-purchase">
           {informational
             ? <ProductSpotlight product={product} />
             : <p className="detail-description">{product.description}</p>}
           {informational ? <div className="approved-quote">
-            <a href="#especificaciones" className="button button-red" onClick={() => setTopic("specs")}>
+            <a href="#especificaciones" className={pilot ? "text-link" : "button button-red"} onClick={() => setTopic("specs")}>
               Ver ficha técnica <Icon name="arrow" />
             </a>
             <p>Código {product.reference} · Modelo {product.model}</p>
-            <p className="detail-price">{commerce && product.price !== null ? money(product.price) : "Precio por confirmar"}</p>
-            <p>{commerce ? "Precio de Medusa en COP. Pago pendiente de conexión." : "Precio y disponibilidad por confirmar. Sin compra en línea."}</p>
-            {!eligibleSlugs.includes(product.slug)
-              ? <p>Ficha informativa. Selección para cotización pendiente de habilitar.</p>
-              : <PendingPriceAdd slug={product.slug} />}
+            {pilot ? <PilotPurchase initialQuantity={pilot.quantity} reconfirmPrice={pilot.reconfirm} /> : <>
+              <p className="detail-price">{commerce && product.price !== null ? money(product.price) : "Precio por confirmar"}</p>
+              <p>{commerce ? "Precio de Medusa en COP. Pago pendiente de conexión." : "Precio y disponibilidad por confirmar. Sin compra en línea."}</p>
+              {!eligibleSlugs.includes(product.slug)
+                ? <p>Ficha informativa. Selección para cotización pendiente de habilitar.</p>
+                : <PendingPriceAdd slug={product.slug} />}
+            </>}
           </div> : <>
           <p className="detail-price">
             {product.price === null ? "Precio por confirmar" : money(product.price)} <small>IVA incluido · precio demo</small>
@@ -587,7 +590,7 @@ export function ProductView({ product: initialProduct }: { product: DisplayProdu
             <span>Revisa compatibilidad y contenido antes de elegir.</span>
           </div>
       </section>}
-      {informational ? <ProductExplorer product={product} active={topic} onChange={setTopic} /> : (
+      {informational ? <ProductExplorer product={product} active={topic} onChange={setTopic} pilot={Boolean(pilot)} /> : (
       <section className="product-information" id="especificaciones">
         <div>
           <h2>

@@ -4,12 +4,14 @@ import { ProductView } from "@/components/ferready/storefront";
 import { products } from "@/components/ferready/catalog";
 import { isDemoEnabled } from "@/lib/prototype.mjs";
 import { approvedCatalog, approvedVisualCatalog, usesApprovedCatalog } from "@/lib/approved-catalog";
+import { commercialPilot } from "@/lib/commerce-pilot.server";
+import { parsePilotQuantity } from "@/lib/commerce-pilot";
 
 import { getProductByHandle, priceOf, referenceOf } from "@/lib/medusa";
 
 export const dynamic = "force-dynamic";
 
-type Props = { params: Promise<{ slug: string }> };
+type Props = { params: Promise<{ slug: string }>; searchParams: Promise<{ cantidad?: string | string[] }> };
 
 export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
@@ -34,7 +36,7 @@ export async function generateMetadata({ params }: Props) {
   };
 }
 
-export default async function ProductPage({ params }: Props) {
+export default async function ProductPage({ params, searchParams }: Props) {
   const { slug } = await params;
   if (isDemoEnabled(process.env.FERREADY_DEMO)) {
     const candidate = products.find((p) => p.slug === slug);
@@ -44,7 +46,10 @@ export default async function ProductPage({ params }: Props) {
   if (usesApprovedCatalog) {
     const product = approvedVisualCatalog.products.find((item) => item.slug === slug);
     if (!product) notFound();
-    return <ProductView key={slug} product={product} />;
+    if (commercialPilot()?.product.handle !== slug) return <ProductView key={slug} product={product} />;
+    const { cantidad } = await searchParams;
+    const quantity = typeof cantidad === "string" ? parsePilotQuantity(cantidad) : null;
+    return <ProductView key={`${slug}:${quantity ?? 1}`} product={product} pilot={{ quantity: quantity ?? 1, reconfirm: quantity !== null }} />;
   }
   const product = await getProductByHandle(slug);
 

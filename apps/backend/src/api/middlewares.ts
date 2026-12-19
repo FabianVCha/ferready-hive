@@ -1,4 +1,5 @@
 import { configureStoreSearch, defineMiddlewares, errorHandler } from '@medusajs/framework/http'
+import { nativeCartMatcher, nativeCartRelatedMatcher, protectNativeCommerceCart } from './store/commerce/native-cart-access'
 
 const defaultErrorHandler = errorHandler()
 
@@ -17,6 +18,8 @@ export default defineMiddlewares({
   },
   routes: [
     { method: ['POST'], matcher: '/checkout/start', bodyParser: { sizeLimit: 4096 } },
+    { matcher: nativeCartMatcher, middlewares: [protectNativeCommerceCart] },
+    { matcher: nativeCartRelatedMatcher, middlewares: [protectNativeCommerceCart] },
     { method: ['POST'], matcher: '/webhooks/orders/v1', bodyParser: false },
     { method: ['PATCH'], matcher: '/admin/received-orders/:id', bodyParser: false },
     {
