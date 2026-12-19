@@ -73,10 +73,21 @@ that unavailable historical lines never acquire an invented catalog price.
   reads `apps/backend/.env.pasarela` when present and passes the four Checkout
   Pro connection settings only to the Medusa process. The regular Medusa
   environment and the local catalog guard remain separate.
-- VPS: place the private `infra/production/.env.pasarela` beside the Compose file.
-  Compose 2.24 or newer loads it for `backend` only, not the storefront,
-  migrations, or database. A deployment without the file still works. The
-  deployment workflow does not create this file yet.
+- VPS: under **Settings → Secrets and variables → Actions → Repository secrets**,
+  add `MERCADOPAGO_ACCESS_TOKEN` (production Access Token),
+  `MERCADOPAGO_WEBHOOK_SECRET` (the application's production webhook signing
+  secret), and `MERCADOPAGO_RECONCILIATION_SELLER_ID` (the seller's `user_id`,
+  not the application ID or an order ID). The workflow no longer reads
+  `MERCADOPAGO_COLLECTOR_ID`. Enter values without quotes or spaces. The seller
+  ID must be 1–32 digits with no leading zero; nonempty token and webhook values
+  must use only letters, digits, or `._~+/=-`.
+- `Deploy to VPS` recreates `infra/production/.env.pasarela` with permissions
+  `0600` before running Compose. Unset secrets become empty values, so removing
+  a secret clears its previous value on the next deployment. Do not edit this
+  generated file manually or print its contents in deployment logs.
+- Docker Compose 2.24 or newer loads the file for `backend` only, not the
+  storefront, migrations, or database. The VPS `.env` stays separate and
+  checkout remains `off` even when all three secrets are set.
 - Keep the example free of secrets. Private overlays are excluded from Git
   and Docker build contexts. The VPS still keeps checkout off. For local
   development the private backend file is the only checkout switch.

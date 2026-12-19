@@ -36,11 +36,38 @@ jobs:
           chmod 644 "$HOME/.ssh/known_hosts"
 
       - name: Deploy on the VPS
+        shell: bash
+        env:
+          MERCADOPAGO_ACCESS_TOKEN: ${{ secrets.MERCADOPAGO_ACCESS_TOKEN }}
+          MERCADOPAGO_WEBHOOK_SECRET: ${{ secrets.MERCADOPAGO_WEBHOOK_SECRET }}
+          MERCADOPAGO_RECONCILIATION_SELLER_ID: ${{ secrets.MERCADOPAGO_RECONCILIATION_SELLER_ID }}
         run: |
-          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            -i "$HOME/.ssh/id_ed25519" -- "$VPS_USER@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +x
+          export -n MERCADOPAGO_ACCESS_TOKEN MERCADOPAGO_WEBHOOK_SECRET MERCADOPAGO_RECONCILIATION_SELLER_ID
+          deploy_script=$(cat <<'REMOTE'
+          set +x
           set -euo pipefail
+
+          # NUL frames keep data separate from shell code and detect incomplete input.
+          LC_ALL=C
+          checkout_env=()
+          for key in MERCADOPAGO_ACCESS_TOKEN MERCADOPAGO_WEBHOOK_SECRET MERCADOPAGO_RECONCILIATION_SELLER_ID; do
+            if ! IFS= read -r -d '' value; then
+              printf '%s\n' 'Deploy aborted: incomplete checkout configuration.' >&2
+              exit 1
+            fi
+            if [[ ! "$value" =~ ^[A-Za-z0-9._~+/=-]*$ ]]; then
+              printf 'Deploy aborted: Invalid format for %s.\n' "$key" >&2
+              exit 1
+            fi
+            # Match the backend seller-ID format while allowing an unset secret.
+            if [[ "$key" == MERCADOPAGO_RECONCILIATION_SELLER_ID && -n "$value" && ! "$value" =~ ^[1-9][0-9]{0,31}$ ]]; then
+              printf 'Deploy aborted: Invalid format for %s.\n' "$key" >&2
+              exit 1
+            fi
+            checkout_env+=("$key=$value")
+          done
+
           cd /opt/ferready/repo
           git fetch --depth=1 origin main
 
@@ -50,6 +77,10 @@ jobs:
             printf '%s\n' 'Deploy aborted: the target must contain the Compose file and must not track infra/production/.env.' >&2
             exit 1
           fi
+          if git cat-file -e FETCH_HEAD:infra/production/.env.pasarela 2>/dev/null; then
+            printf '%s\n' 'Deploy aborted: the target must not track infra/production/.env.pasarela.' >&2
+            exit 1
+          fi
           git reset --hard FETCH_HEAD
 
           if [[ ! -f infra/production/.env ]]; then
@@ -57,9 +88,25 @@ jobs:
             exit 1
           fi
 
+          (
+            umask 077
+            overlay=infra/production/.env.pasarela
+            tmp=$(mktemp "${overlay}.tmp.XXXXXXXX")
+            trap 'rm -f -- "$tmp"' EXIT
+            printf '%s\n' "${checkout_env[@]}" > "$tmp"
+            mv -fT -- "$tmp" "$overlay"
+          )
+
           docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml up -d --build
           docker compose --env-file infra/production/.env -f infra/production/docker-compose.yml ps
           REMOTE
+          )
+          # Quote the static command for the SSH login shell. Secret values go only to stdin.
+          remote_command="bash -c '${deploy_script//\'/\'\\\'\'}'"
+          printf '%s\0' "${MERCADOPAGO_ACCESS_TOKEN-}" "${MERCADOPAGO_WEBHOOK_SECRET-}" "${MERCADOPAGO_RECONCILIATION_SELLER_ID-}" |
+            ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+              -i "$HOME/.ssh/id_ed25519" -- "$VPS_USER@$VPS_HOST" "$remote_command"
 
       - name: Check health on the VPS
         run: |
