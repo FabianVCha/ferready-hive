@@ -1,29 +1,35 @@
-import type { MedusaContainer } from "@medusajs/framework/types";
+import type { ConfirmVariantInventoryWorkflowInputDTO, CreateOrderDTO, MedusaContainer } from "@medusajs/framework/types";
 import { BigNumber, ContainerRegistrationKeys } from "@medusajs/framework/utils";
 import { cartContact, parseCheckoutContact } from "../../api/checkout/start/contact";
 import { ATTEMPTS, type PaymentAttempt } from "./attempts";
+import { isApprovedAttempt, type PreflightFailure } from "./order-completion";
 
-const MANUAL_PROVIDER = "pp_system_default";
+export const MANUAL_PROVIDER = "pp_system_default";
 const CONTACT_FIELDS = ["country_code", "province", "city", "address_1", "address_2", "postal_code"] as const;
+type InventoryVariant = NonNullable<ConfirmVariantInventoryWorkflowInputDTO["variants"]>[number];
 
 type NativeCart = {
   id: string; currency_code: string; region_id: string; sales_channel_id: string; completed_at: unknown;
   email: string; shipping_address?: Record<string, unknown>;
   total: unknown; subtotal: unknown; tax_total: unknown; shipping_total: unknown;
   payment_collection?: { id: string } | null;
-  shipping_methods?: { shipping_option_id: string; amount: unknown }[];
+  shipping_methods?: { shipping_option_id: string; amount: unknown; name: string; data?: Record<string, unknown> }[];
   items: {
     id: string; product_id: string; product_handle: string; product_title: string; variant_id: string;
     quantity: number; unit_price: unknown; total: unknown; requires_shipping: boolean;
-    variant?: { product?: { shipping_profile?: { id: string } } };
+    variant?: InventoryVariant & { product?: { id?: string; shipping_profile?: { id: string } } };
   }[];
 };
 
-type PreflightCode = "attempt_not_approved" | "cart_snapshot_mismatch" | "native_order_exists" |
-  "native_payment_collection_exists" | "shipping_method_missing" | "shipping_profile_mismatch" |
-  "manual_provider_not_enabled" | "preflight_checks_passed" | "preflight_unavailable";
+type PreflightCode = PreflightFailure | "preflight_checks_passed";
+type Prepared = { code: "preflight_checks_passed"; order: CreateOrderDTO; variants: InventoryVariant[] };
+const inventoryFields = ["id", "manage_inventory", "allow_backorder", "inventory_items.variant_id",
+  "inventory_items.inventory_item_id", "inventory_items.required_quantity",
+  ...["location_id", "stocked_quantity", "raw_stocked_quantity", "reserved_quantity", "raw_reserved_quantity",
+    "stock_locations.id", "stock_locations.sales_channels.id"].map(field => `inventory_items.inventory.location_levels.${field}`),
+];
 
-function wholeCop(value: unknown): number | undefined {
+export function wholeCop(value: unknown): number | undefined {
   const raw = value instanceof BigNumber ? value.raw?.value : value;
   const amount = typeof raw === "string" && raw === raw.trim() && /^\d+(?:\.0+)?$/.test(raw) ? Number(raw) : raw;
   return typeof amount === "number" && Number.isSafeInteger(amount) && amount >= 0 ? amount : undefined;
@@ -57,49 +63,79 @@ function matchesSnapshot(cart: NativeCart | undefined, attempt: PaymentAttempt):
   return sum === total;
 }
 
-// Read-only diagnostics. A passing preflight is not permission to complete a cart: a writer would
-// need to revalidate under the cart mutation locks and resume/prove native order and capture separately.
-export async function preflightApprovedOrder(scope: MedusaContainer, externalReference: string): Promise<PreflightCode> {
-  try {
-    const db = scope.resolve(ContainerRegistrationKeys.PG_CONNECTION);
-    const attempt = await db<PaymentAttempt>(ATTEMPTS).where({ external_reference: externalReference, state: "approved" }).first();
-    if (!attempt || attempt.state !== "approved" || attempt.external_reference !== externalReference ||
-        !attempt.approved_at || !attempt.provider_order_id_raw || !attempt.provider_payment_id) return "attempt_not_approved";
-
+export async function prepareApprovedOrder(scope: MedusaContainer, attempt: PaymentAttempt, inventory = false):
+  Promise<Prepared | { code: PreflightFailure }> {
+    if (!isApprovedAttempt(attempt)) return { code: "attempt_not_approved" };
     const query = scope.resolve(ContainerRegistrationKeys.QUERY);
     const { data: links } = await query.graph({ entity: "order_cart", fields: ["cart_id", "order_id"],
       filters: { cart_id: attempt.cart_id } });
-    if (links.length) return "native_order_exists";
+    if (links.length) return { code: "native_order_exists" };
 
     const { data } = await query.graph({ entity: "cart", filters: { id: attempt.cart_id }, fields: [
       "id", "currency_code", "region_id", "sales_channel_id", "completed_at", "email", "shipping_address.*",
       "total", "subtotal", "tax_total", "shipping_total", "items.*", "items.variant.product.shipping_profile.id",
-      "shipping_methods.shipping_option_id", "shipping_methods.amount", "payment_collection.id",
+      "shipping_methods.shipping_option_id", "shipping_methods.amount", "shipping_methods.name", "shipping_methods.data",
+      "payment_collection.id", ...(inventory ? inventoryFields.map(field => `items.variant.${field}`).concat("items.variant.product.id") : []),
     ] });
     const cart = data[0] as unknown as NativeCart | undefined;
-    if (data.length !== 1 || !matchesSnapshot(cart, attempt)) return "cart_snapshot_mismatch";
-    if (cart.payment_collection?.id) return "native_payment_collection_exists";
+    if (data.length !== 1 || !matchesSnapshot(cart, attempt)) return { code: "cart_snapshot_mismatch" };
+    if (cart.payment_collection?.id) return { code: "native_payment_collection_exists" };
 
     const required = cart.items.filter(item => item.requires_shipping);
     const methods = cart.shipping_methods ?? [];
-    if (required.length && !methods.length) return "shipping_method_missing";
+    if (required.length && !methods.length) return { code: "shipping_method_missing" };
     if (methods.length) {
-      if (methods.some(method => !method.shipping_option_id || wholeCop(method.amount) !== 0)) return "shipping_profile_mismatch";
+      if (methods.some(method => !method.shipping_option_id || !method.name || wholeCop(method.amount) !== 0)) {
+        return { code: "shipping_profile_mismatch" };
+      }
       const { data: options } = await query.graph({ entity: "shipping_option", fields: ["id", "shipping_profile_id"],
         filters: { id: methods.map(method => method.shipping_option_id) } });
       const profiles = new Map(options.map(option => [option.id, option.shipping_profile_id]));
       if (methods.some(method => !profiles.get(method.shipping_option_id)) || required.some(item => {
         const profile = item.variant?.product?.shipping_profile?.id;
         return !profile || !methods.some(method => profiles.get(method.shipping_option_id) === profile);
-      })) return "shipping_profile_mismatch";
+      })) return { code: "shipping_profile_mismatch" };
     }
 
     const { data: regions } = await query.graph({ entity: "region", filters: { id: cart.region_id }, fields: ["id", "payment_providers.id"] });
     const [region] = regions as unknown as { id: string; payment_providers?: { id: string }[] }[];
-    if (regions.length !== 1 || region.id !== cart.region_id || !region.payment_providers?.some(provider => provider.id === MANUAL_PROVIDER)) {
-      return "manual_provider_not_enabled";
+    if (regions.length !== 1 || region.id !== cart.region_id) {
+      return { code: "preflight_unavailable" };
     }
-    return "preflight_checks_passed";
+    if (region.payment_providers?.some(provider => provider.id === MANUAL_PROVIDER)) return { code: "manual_provider_enabled" };
+
+    const paid = attempt.cart_snapshot;
+    const contact = cartContact(paid.contact);
+    const items = new Map(cart.items.map(item => [item.id, item]));
+    const variants = new Map<string, InventoryVariant>();
+    if (inventory) for (const item of cart.items) {
+      const variant = item.variant;
+      if (!variant || variant.id !== item.variant_id || variant.product?.id !== item.product_id ||
+          typeof variant.manage_inventory !== "boolean" || typeof item.requires_shipping !== "boolean") {
+        return { code: "cart_snapshot_mismatch" };
+      }
+      variants.set(variant.id, variant);
+    }
+    return { code: "preflight_checks_passed", variants: [...variants.values()], order: {
+      region_id: paid.region_id, sales_channel_id: paid.sales_channel_id, currency_code: "cop", status: "pending",
+      email: contact.email ?? undefined, shipping_address: contact.shipping_address ?? undefined,
+      items: paid.lines.map(line => ({ title: line.title, product_title: line.title, product_handle: line.handle,
+        product_id: line.product_id, variant_id: line.variant, quantity: line.quantity, unit_price: line.unitPrice,
+        requires_shipping: items.get(line.id)!.requires_shipping,
+      })),
+      shipping_methods: methods.map(method => ({ name: method.name, amount: 0, shipping_option_id: method.shipping_option_id,
+        data: method.data,
+      })),
+    } };
+}
+
+// Read-only T4 seam; production must select genuine zero-priced methods before provider checkout.
+export async function preflightApprovedOrder(scope: MedusaContainer, externalReference: string): Promise<PreflightCode> {
+  try {
+    const db = scope.resolve(ContainerRegistrationKeys.PG_CONNECTION);
+    const attempt = await db<PaymentAttempt>(ATTEMPTS).where({ external_reference: externalReference, state: "approved" }).first();
+    if (!attempt || attempt.external_reference !== externalReference) return "attempt_not_approved";
+    return (await prepareApprovedOrder(scope, attempt)).code;
   } catch {
     return "preflight_unavailable";
   }

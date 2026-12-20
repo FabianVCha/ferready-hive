@@ -7,7 +7,8 @@ const line = { id: "cali_1", product_id: "prod_1", handle: "test-product", varia
 const contact = { email: "buyer@example.test", address: { state: "Fixture region", city: "Fixture city" } };
 const attempt = {
   state: "approved", external_reference: reference, cart_id: "cart_1", currency: "COP", expected_amount: "80",
-  provider_order_id_raw: "ORDSYNTHETIC1", provider_payment_id: "PAYSYNTHETIC1", approved_at: new Date(0),
+  provider_order_id: "ordsynthetic1", provider_order_id_raw: "ORDSYNTHETIC1", provider_payment_id: "PAYSYNTHETIC1",
+  approved_at: new Date(0),
   cart_snapshot: { region_id: "reg_1", sales_channel_id: "sc_1", lines: [line], contact },
 };
 
@@ -17,13 +18,13 @@ function fixture() {
     email: contact.email, shipping_address: { country_code: "co", province: contact.address.state, city: contact.address.city },
     total: new BigNumber("80.0"), subtotal: "80", tax_total: 0, shipping_total: 0,
     payment_collection: null as { id: string } | null,
-    shipping_methods: [] as { shipping_option_id: string; amount: number }[],
+    shipping_methods: [] as { name: string; shipping_option_id: string; amount: number }[],
     items: [{ id: line.id, product_id: line.product_id, product_handle: line.handle, product_title: line.title,
       variant_id: line.variant, quantity: line.quantity, unit_price: new BigNumber("40.00"), total: "80",
       requires_shipping: true, variant: { product: { shipping_profile: { id: "sp_1" } } } }],
   };
   const data: Record<string, unknown[]> = {
-    cart: [cart], order_cart: [], region: [{ id: "reg_1", payment_providers: [{ id: "pp_system_default" }] }],
+    cart: [cart], order_cart: [], region: [{ id: "reg_1", payment_providers: [] }],
     shipping_option: [{ id: "so_1", shipping_profile_id: "sp_1" }],
   };
   const graph = jest.fn(async ({ entity }: { entity: string }) => ({ data: data[entity] }));
@@ -73,16 +74,22 @@ describe("approved Mercado Pago order preflight (read only)", () => {
 
   it("blocks a zero-price method that belongs to another shipping profile", async () => {
     const { run, cart, data } = fixture();
-    cart.shipping_methods.push({ shipping_option_id: "so_1", amount: 0 });
+    cart.shipping_methods.push({ name: "Fixture shipping", shipping_option_id: "so_1", amount: 0 });
     data.shipping_option = [{ id: "so_1", shipping_profile_id: "sp_other" }];
     await expect(run()).resolves.toBe("shipping_profile_mismatch");
   });
 
-  it("blocks if the region has no manual provider", async () => {
+  it("blocks nonzero shipping even if the cart totals appear to match", async () => {
+    const { run, cart } = fixture();
+    cart.shipping_methods.push({ name: "Fixture shipping", shipping_option_id: "so_1", amount: 1 });
+    await expect(run()).resolves.toBe("shipping_profile_mismatch");
+  });
+
+  it("blocks when the region exposes the local manual provider to Store carts", async () => {
     const { run, cart, data } = fixture();
-    cart.shipping_methods.push({ shipping_option_id: "so_1", amount: 0 });
-    data.region = [{ id: "reg_1", payment_providers: [{ id: "pp_external" }] }];
-    await expect(run()).resolves.toBe("manual_provider_not_enabled");
+    cart.shipping_methods.push({ name: "Fixture shipping", shipping_option_id: "so_1", amount: 0 });
+    data.region = [{ id: "reg_1", payment_providers: [{ id: "pp_system_default" }] }];
+    await expect(run()).resolves.toBe("manual_provider_enabled");
   });
 
   it("detects an existing native cart link on fresh calls without assuming accounting succeeded", async () => {
@@ -102,7 +109,7 @@ describe("approved Mercado Pago order preflight (read only)", () => {
 
   it("reports passed checks for a matching fixture without claiming or writing an order", async () => {
     const { run, cart, resolve } = fixture();
-    cart.shipping_methods.push({ shipping_option_id: "so_1", amount: 0 });
+    cart.shipping_methods.push({ name: "Fixture shipping", shipping_option_id: "so_1", amount: 0 });
     await expect(run()).resolves.toBe("preflight_checks_passed");
     expect(resolve.mock.calls).toEqual([[ContainerRegistrationKeys.PG_CONNECTION], [ContainerRegistrationKeys.QUERY]]);
   });
