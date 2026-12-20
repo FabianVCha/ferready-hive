@@ -12,6 +12,7 @@ import { RouteMotion } from "./route-motion";
 import { storefront } from "@/data/storefront.mjs";
 import type { CSSProperties } from "react";
 import { VisualCatalogProvider, type VisualCatalog } from "./catalog-context";
+import { parseCommerceCart, overlayPrices, type CommerceCart } from "@/lib/commerce-cart";
 import { storefrontCartPath } from "@/lib/commerce-pilot";
 
 export function Icon({ name, size = 22 }: { name: string; size?: number }) {
@@ -83,6 +84,7 @@ export function Icon({ name, size = 22 }: { name: string; size?: number }) {
 }
 
 type CartContextValue = {
+  commerce: CommerceCart | null;
   cart: CartItem[];
   ready: boolean;
   busy: boolean;
@@ -119,6 +121,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
   children: React.ReactNode; informational?: boolean; approvedCategories?: { handle: string; name: string }[];
   visualCatalog?: VisualCatalog; pilotProductSlug?: string;
 }) {
+  const [commerce, setCommerce] = useState<CommerceCart | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -165,17 +168,20 @@ export function DemoShell({ children, informational = false, approvedCategories 
     };
   }, [menu]);
   const path = usePathname();
+  const paymentReturn = /^\/pago\/(exito|error|pendiente)\/?$/.test(path);
   const pilotRoute = Boolean(pilotProductSlug && path === `/p/${pilotProductSlug}`);
-  const testCatalog = !pilotRoute && visualCatalog?.products.some(product => product.testCheckout);
+  const skipsSelection = paymentReturn || pilotRoute;
+  const localCommerce = !skipsSelection && !pilotProductSlug ? commerce : null;
   const projectHome = informational && path === "/";
   const browsingCatalog = path === "/catalogo" || path.startsWith("/c/");
   const catalogCurrent = path === "/catalogo" ? "page" : browsingCatalog || path.startsWith("/p/") ? "location" : undefined;
   const cartCurrent = path === storefrontCartPath ? "page" : path === "/checkout" ? "location" : undefined;
-  const cartCount = pilotProductSlug ? 0 : cart.reduce((total, product) => total + product.quantity, 0);
-  const error = pilotRoute ? "" : cartError?.message ?? "";
+  const cartCount = pilotProductSlug || paymentReturn ? 0 : cart.reduce((total, product) => total + product.quantity, 0);
+  const error = skipsSelection ? "" : cartError?.message ?? "";
   useEffect(() => {
+    // Even a read can create a saved-selection session; neither route needs one.
+    if (skipsSelection) return;
     if (informational) {
-      if (pilotRoute) return;
       const refresh = () => { void loadSelection(); };
       refresh();
       window.addEventListener("focus", refresh);
@@ -191,7 +197,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       /* Private mode may disable browser storage. */
     }
     setReady(true);
-  }, [informational, pilotRoute]);
+  }, [informational, skipsSelection]);
   async function loadSelection() {
     if (saving.current || loading.current) return;
     loading.current = true;
@@ -201,6 +207,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (version !== requestVersion.current) return;
+      setCommerce(parseCommerceCart(data, visualCatalog?.products.map(({ slug }) => slug) ?? []));
       setCart(data.items);
       setEligibleSlugs(data.eligible_slugs ?? []);
       setCartError(null);
@@ -224,9 +231,11 @@ export function DemoShell({ children, informational = false, approvedCategories 
       });
       if (!response.ok) throw new Error();
       const data = await response.json();
+      const native = parseCommerceCart(data, visualCatalog?.products.map(({ slug }) => slug) ?? []);
+      setCommerce(native);
       setCart(data.items);
       setEligibleSlugs(data.eligible_slugs ?? []);
-      setToast(quantity > 0 ? "Carrito guardado. Precio y disponibilidad por confirmar." : "Producto eliminado del carrito.");
+      setToast(quantity > 0 ? native ? "Carrito actualizado." : "Carrito guardado. Precio y disponibilidad por confirmar." : "Producto eliminado del carrito.");
       const channel = new BroadcastChannel("ferready-selection");
       channel.postMessage("updated");
       channel.close();
@@ -238,6 +247,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
     } finally { saving.current = false; setBusy(false); }
   }
   useEffect(() => {
+    if (paymentReturn) return;
     if (ready && !informational) {
       try {
         localStorage.setItem("ferready-demo-cart-v1", JSON.stringify(cart));
@@ -245,7 +255,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
         /* The in-memory cart remains usable. */
       }
     }
-  }, [cart, ready, informational]);
+  }, [cart, ready, informational, paymentReturn]);
   useEffect(() => {
     setMenu(false);
   }, [path]);
@@ -272,7 +282,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
   };
   return (
     <CartContext.Provider
-      value={{ cart, ready, busy, eligibleSlugs, error, retry: () => { void loadSelection(); }, saveSelection, setQuantity, add, addSelection, clear: () => { if (!informational) setCart([]); } }}
+      value={{ commerce, cart, ready, busy, eligibleSlugs, error, retry: () => { void loadSelection(); }, saveSelection, setQuantity, add, addSelection, clear: () => { if (!informational) setCart([]); } }}
     >
       <div className="ferready campaign-theme neutral-template" style={Object.fromEntries(Object.entries(storefront.tokens).map(([key, value]) => [`--template-${key}`, value])) as CSSProperties}>
         <a className="skip-link" href="#contenido">
@@ -280,7 +290,7 @@ export function DemoShell({ children, informational = false, approvedCategories 
         </a>
         <div className="announcement">
           <span>
-            <Icon name="truck" size={17} /> {testCatalog ? "Catálogo TEST · selección sin reserva ni cobro" : informational ? "Catálogo informativo · sin compra en línea" : "Tienda de demostración."}
+             <Icon name="truck" size={17} /> {localCommerce ? "Carrito local · pago pendiente de conexión" : informational ? "Catálogo informativo · sin compra en línea" : "Tienda de demostración."}
           </span>
           <span>
             Bogotá y alrededores <Icon name="pin" size={15} />
@@ -305,12 +315,9 @@ export function DemoShell({ children, informational = false, approvedCategories 
             <Link href="/" aria-current={path === "/" ? "page" : undefined}><Icon name="home" size={18} /> Inicio</Link>
             <Link href="/catalogo" aria-current={catalogCurrent}><Icon name="catalog" size={18} /> Catálogo</Link>
             <Link href={storefrontCartPath} prefetch={pilotProductSlug ? false : undefined} className="cart-link" aria-current={cartCurrent}
-              aria-label={informational && error && !pilotProductSlug ? "Carrito no disponible" : undefined}>
+              aria-label={informational && error && !pilotProductSlug ? "Carrito no disponible" : !pilotProductSlug && !paymentReturn ? `Carrito, ${cartCount} productos` : undefined}>
               <Icon name="bag" size={18} /> Carrito
-              {ready && !error && cartCount > 0 && <>
-                <span className="cart-count" aria-hidden="true">{cartCount}</span>
-                <span className="nav-visually-hidden">, {cartCount} {cartCount === 1 ? "unidad" : "unidades"}</span>
-              </>}
+              {ready && !error && cartCount > 0 && <span className="cart-count" aria-hidden="true">{cartCount}</span>}
             </Link>
             <button
               ref={menuTrigger}
@@ -347,8 +354,8 @@ export function DemoShell({ children, informational = false, approvedCategories 
           </Link>}
         </nav>
         <main id="contenido" className="fr-main" tabIndex={-1}>
-          {informational && cartError && !projectHome && (!browsingCatalog || cartError.operation === "save") && !pilotRoute && <div className="page-pad selection-error" role="alert"><p>{error}</p><button className="text-link" style={{ minHeight: 44, paddingBlock: 8 }} onClick={() => { void loadSelection(); }}>Reintentar conexión</button></div>}
-          <RouteMotion>{visualCatalog ? <VisualCatalogProvider catalog={visualCatalog}>{children}</VisualCatalogProvider> : children}</RouteMotion>
+          {informational && cartError && !projectHome && (!browsingCatalog || cartError.operation === "save") && !skipsSelection && <div className="page-pad selection-error" role="alert"><p>{error}</p><button className="text-link" style={{ minHeight: 44, paddingBlock: 8 }} onClick={() => { void loadSelection(); }}>Reintentar conexión</button></div>}
+          <RouteMotion>{visualCatalog ? <VisualCatalogProvider catalog={localCommerce ? { ...visualCatalog, commerce: true, products: overlayPrices(visualCatalog.products, localCommerce.prices) } : visualCatalog}>{children}</VisualCatalogProvider> : children}</RouteMotion>
         </main>
         <footer className="fr-footer">
           <div className="footer-top">
@@ -377,15 +384,15 @@ export function DemoShell({ children, informational = false, approvedCategories 
               <Icon name="pin" size={26} />
               <p>
                 {informational ? projectHome ? "Catálogo de herramientas y accesorios." : "Catálogo aprobado." : "Plantilla de demostración."}
-                <br />{testCatalog ? "Selección sin cobro. Checkout TEST independiente." : informational ? projectHome ? "Selección sin pago en línea." : "Sin compra en línea." : "Personaliza tu información."}
+                <br />{informational ? projectHome ? "Selección sin pago en línea." : "Sin compra en línea." : "Personaliza tu información."}
               </p>
-              <span>{testCatalog ? "Precios TEST en COP. Existencias iniciales, no disponibilidad actual." : informational ? "Precio y disponibilidad por confirmar." : "Precios en pesos colombianos."}</span>
+              <span>{localCommerce ? "Precios en pesos colombianos · entorno local." : informational ? "Precio y disponibilidad por confirmar." : "Precios en pesos colombianos."}</span>
             </div>
           </div>
           <div className="footer-bottom">
             <span>© {new Date().getFullYear()} {storefront.brandName}.</span>
             <span>
-              {testCatalog ? "Referencias de prueba · condiciones comerciales por confirmar." : informational ? projectHome ? "Precios y disponibilidad por confirmar." : "Referencias aprobadas · condiciones comerciales por confirmar." : "Prototipo privado · imágenes y condiciones comerciales de demostración."}
+              {informational ? projectHome ? "Precios y disponibilidad por confirmar." : "Referencias aprobadas · condiciones comerciales por confirmar." : "Prototipo privado · imágenes y condiciones comerciales de demostración."}
             </span>
             {!informational && <Link href="/informacion#demo">Acerca de esta demo</Link>}
           </div>

@@ -3,12 +3,14 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { isDemoEnabled } from "@/lib/prototype.mjs";
 import { approvedCatalog, usesApprovedCatalog } from "@/lib/approved-catalog";
+import { parseCommerceCart } from "@/lib/commerce-cart";
 import { cartQuoteConfig, isStorefrontCommerceRequest, nativeGuestCart, ownedCartIdPattern, prepareCartQuote, quoteSavedCart, readBoundedCartJSON } from "@/lib/cart-quote.server";
 
 export const dynamic = "force-dynamic";
 const COOKIE = "ferready-selection";
 const CART_COOKIE = "ferready-commerce-cart";
 const approvedReferences = new Map(approvedCatalog.products.map(({ handle, reference }) => [handle, reference]));
+const allowedSlugs = [...approvedReferences.keys()];
 
 async function proxy(request: NextRequest) {
   if (isDemoEnabled(process.env.FERREADY_DEMO)) return new NextResponse(null, { status: 404 });
@@ -95,10 +97,13 @@ async function proxy(request: NextRequest) {
         revision: selection.revision, guestCart: owned?.state,
       }, { headers });
     }
+    // Only the regular selection response carries native local cart amounts.
+    const commerce = parseCommerceCart(data, allowedSlugs);
     const result = NextResponse.json({
-      pricing_status: "pending",
+      ...(commerce ? { mode: commerce.mode, prices: commerce.prices, totals: commerce.totals } : {}),
+      pricing_status: commerce ? "medusa" : "pending",
       checkout_allowed: false,
-      items,
+      items: commerce?.items ?? items,
       eligible_slugs: Array.isArray(data.eligible_slugs)
         ? data.eligible_slugs.filter((slug: unknown) => typeof slug === "string" && approvedReferences.has(slug))
         : [],

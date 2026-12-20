@@ -5,14 +5,14 @@ infra/.env
 .env
 .env.local
 .env.*.local
-infra/production/.env.pasarela
-infra/production/.env.pasarela.*
+.env.pasarela
+.env.pasarela.tmp.*
 node_modules/
 .next/
 .medusa/
 *.tsbuildinfo
 .atl/
-# Local research downloads and Python caches stay out of the repository.
+# Local research downloads, original primeros-15-truper assets and Python caches.
 data/research/
 __pycache__/
 # Product photography is served from the VPS, not versioned.

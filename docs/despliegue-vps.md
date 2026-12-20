@@ -204,7 +204,8 @@ publicación de la referencia piloto y verificar su precio, canal e inventario.
 
 El workflow **Deploy to VPS** toma estas variables del archivo base privado
 `infra/production/.env` del servidor. No las guardes en el repositorio ni en el
-archivo generado `.env.pasarela`, que solo configura pagos de prueba.
+archivo privado `.env.pasarela`, reservado para la configuración de pagos del
+backend. El piloto no habilita el checkout.
 
 | Variable | Valor para el piloto |
 | --- | --- |

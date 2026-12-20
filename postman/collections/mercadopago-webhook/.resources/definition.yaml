@@ -1,0 +1,8 @@
+$kind: collection
+name: Mercado Pago Order inbox (local fixtures)
+description: Run only against a disposable local storefront and fresh inbox. Run in order to check first delivery, exact retry, and tampered proof.
+auth:
+  type: noauth
+variables:
+  storefront_url: 'http://127.0.0.1:8000'
+  fixture_signature: 'ts=1700000000,v1=314751b5d22f4cbb7006fd17788f98e6a1cc74c2a6403ca5dfd08cddfbbccfc0'

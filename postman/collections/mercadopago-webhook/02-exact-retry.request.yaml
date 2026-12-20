@@ -1,0 +1,18 @@
+$kind: http-request
+name: Exact signed retry
+method: POST
+order: 2000
+url: '{{storefront_url}}/api/webhooks/mercadopago?data.id=ORDSynthetic42&type=order'
+queryParams:
+  data.id: ORDSynthetic42
+  type: order
+headers:
+  x-request-id: fixture-request-1
+  x-signature: '{{fixture_signature}}'
+settings:
+  followRedirects: false
+  disableCookies: true
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('The same receipt is acknowledged with 200', () => pm.response.to.have.status(200));

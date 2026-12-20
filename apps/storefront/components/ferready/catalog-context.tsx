@@ -9,7 +9,6 @@ import { objectives } from "@/data/ferready-objectives";
 /** Visual content is independent of simulated cart and checkout fixtures. */
 export type DisplayProduct = Omit<DemoProduct, "price"> & {
   price: number | null;
-  testCheckout?: { sku: string; initialStock: number; enabled: boolean };
   reference?: string;
   model?: string;
   cardTitle?: string;
@@ -24,6 +23,7 @@ export type VisualCatalog = {
   categories: DisplayCategory[];
   objectives: Objective[];
   informational: boolean;
+  commerce?: boolean;
 };
 const CatalogContext = createContext<VisualCatalog>({ products, categories, objectives, informational: false });
 export function VisualCatalogProvider({ catalog, children }: { catalog: VisualCatalog; children: ReactNode }) {

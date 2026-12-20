@@ -13,19 +13,16 @@ x-backend-environment: &backend-environment
   COOKIE_SECRET: ${COOKIE_SECRET:?set COOKIE_SECRET in the env file}
   CATALOG_ASSET_ORIGIN: ${CATALOG_ASSET_ORIGIN:?set CATALOG_ASSET_ORIGIN in the env file}
   DB_POOL_MAX: ${DB_POOL_MAX:-20}
-  CHECKOUT_TEST_ENABLED: ${CHECKOUT_TEST_ENABLED:-0}
-  CHECKOUT_TEST_RUNTIME: ${CHECKOUT_TEST_RUNTIME:-vps-test}
-  MERCADOPAGO_ACCESS_TOKEN: ${MERCADOPAGO_ACCESS_TOKEN:-}
-  MERCADOPAGO_WEBHOOK_SECRET: ${MERCADOPAGO_WEBHOOK_SECRET:-}
-  MERCADOPAGO_TEST_SELLER_ID: ${MERCADOPAGO_TEST_SELLER_ID:-}
-  CHECKOUT_TEST_BACKEND_PUBLIC_URL: ${CHECKOUT_TEST_BACKEND_PUBLIC_URL:-https://ferready.odelza.com}
-  CHECKOUT_TEST_STOREFRONT_URL: ${CHECKOUT_TEST_STOREFRONT_URL:-https://ferready.odelza.com}
 
 x-backend-image: &backend-image
   build:
     context: ../..
     dockerfile: apps/backend/Dockerfile
   image: ferready-backend
+
+x-checkout-environment: &checkout-environment
+  FERREADY_CHECKOUT_MODE: ${FERREADY_CHECKOUT_MODE:-mercadopago}
+  STOREFRONT_ORIGIN: ${STOREFRONT_ORIGIN:-${CATALOG_ASSET_ORIGIN:?set CATALOG_ASSET_ORIGIN in the env file}}
 
 services:
   db:
@@ -60,15 +57,7 @@ services:
           memory: 1g
           cpus: "1.0"
     memswap_limit: 1g
-    command:
-      - sh
-      - -ec
-      - |
-        npm --prefix apps/backend run db:migrate
-        if [ "$$CHECKOUT_TEST_ENABLED" = "1" ]; then
-          cd apps/backend
-          ./node_modules/.bin/medusa exec ./src/scripts/checkout-test-fixtures.ts
-        fi
+    command: ["npm", "--prefix", "apps/backend", "run", "db:migrate"]
     depends_on:
       db:
         condition: service_healthy
@@ -88,7 +77,11 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    environment: *backend-environment
+    env_file:
+      - path: ./.env.pasarela
+        required: false
+    environment:
+      <<: [*backend-environment, *checkout-environment]
     ports:
       - "127.0.0.1:18410:9000"
     healthcheck:
@@ -114,17 +107,14 @@ services:
       backend:
         condition: service_healthy
     environment:
+      <<: *checkout-environment
       NODE_ENV: production
-      STOREFRONT_ORIGIN: ${CATALOG_ASSET_ORIGIN:?set CATALOG_ASSET_ORIGIN in the env file}
       MEDUSA_BACKEND_URL: http://backend:9000
       MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
       FERREADY_COMMERCE_QUOTE_ENABLED: ${FERREADY_COMMERCE_QUOTE_ENABLED:-0}
       FERREADY_COMMERCE_REGION_ID: ${FERREADY_COMMERCE_REGION_ID:-}
       FERREADY_COMMERCE_SALES_CHANNEL_ID: ${FERREADY_COMMERCE_SALES_CHANNEL_ID:-}
       FERREADY_COMMERCE_PILOT_SLUG: ${FERREADY_COMMERCE_PILOT_SLUG:-}
-      CHECKOUT_TEST_ENABLED: ${CHECKOUT_TEST_ENABLED:-0}
-      CHECKOUT_TEST_RUNTIME: ${CHECKOUT_TEST_RUNTIME:-vps-test}
-      CHECKOUT_TEST_BACKEND_URL: http://backend:9000
     ports:
       - "127.0.0.1:18400:8000"
     volumes:

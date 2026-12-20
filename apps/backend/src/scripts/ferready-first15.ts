@@ -8,7 +8,7 @@ import { createProductsWorkflow, upsertVariantPricesWorkflow } from "@medusajs/m
 
 import {
   ASSET_ORIGIN, PRICE_COP, SELECTION_MARKER, SELECTION_VERSION, buildPlan, fingerprint, prepareChanges, requireApprovedBatch, runReviewedPlan,
-  verifyPlan, type PriceSet, type ProductIdentity, type VariantIdentity,
+  verifyPlan, type CatalogContext, type PriceSet, type ProductIdentity, type VariantIdentity,
 } from "./ferready-first15-plan";
 
 // One compensating Medusa workflow. Run the price step after creation, so a
@@ -29,17 +29,31 @@ type LoadedPrice = {
   price_rules?: { id: string; attribute: string; operator?: string; value: string }[];
 };
 
-export default async function syncFerreadyFirst15({ container }: ExecArgs) {
+export default async function syncFerreadyFirst15(args: ExecArgs) {
   const mode = process.env.FERREADY_CATALOG_MODE;
   const release = process.env.FERREADY_CATALOG_RELEASE ?? "";
   const image = process.env.FERREADY_CATALOG_IMAGE ?? "";
-  const reviewed = process.env.FERREADY_CATALOG_REVIEWED ?? "";
   if ((mode !== "preview" && mode !== "check" && mode !== "apply") ||
       !/^[a-f0-9]{40}$/.test(release) || !/^sha256:[a-f0-9]{64}$/.test(image) ||
       process.env.CATALOG_ASSET_ORIGIN !== ASSET_ORIGIN ||
       require("@medusajs/medusa/package.json").version !== "2.22.6") {
     throw new Error("Catalog operation requires the expected release, backend image, origin and Medusa version.");
   }
+  return syncCatalog(args, { price: PRICE_COP, origin: ASSET_ORIGIN }, { release, image });
+}
+
+export async function syncCatalog(
+  { container }: ExecArgs,
+  context: CatalogContext,
+  identity: { release: string; image: string },
+) {
+  const mode = process.env.FERREADY_CATALOG_MODE;
+  const reviewed = process.env.FERREADY_CATALOG_REVIEWED ?? "";
+  if (mode !== "preview" && mode !== "check" && mode !== "apply") {
+    throw new Error("Catalog mode must be preview, check or apply.");
+  }
+  const { price } = context;
+  const { release, image } = identity;
 
   const { validateCatalog } = await import("@hive-web/catalog-schema");
   const cwd = process.cwd();
@@ -146,16 +160,20 @@ export default async function syncFerreadyFirst15({ container }: ExecArgs) {
       }
       priceSets.set(variant.id, sets);
     }
-    return { channelId, storeId: stores[0].id, plan: buildPlan(batch, matched, selectedVariants, priceSets) };
+    return { channelId, storeId: stores[0].id, plan: buildPlan(batch, matched, selectedVariants, priceSets, context) };
   };
 
   const { channelId, storeId, plan } = await readState();
   if (plan.some(({ current }) => current && !current.product.quoteEligible)) {
     throw new Error("An existing reference is outside the approved quotation policy.");
   }
-  const hash = fingerprint(plan, { release, image, storeId, channelId, origin: ASSET_ORIGIN });
+  // Preserve existing production review hashes; bind the test-price override only locally.
+  const hash = fingerprint(plan, {
+    release, image, storeId, channelId, origin: context.origin,
+    ...(price === PRICE_COP ? {} : { price }),
+  });
   await runReviewedPlan(mode, hash, reviewed, async () => {
-    const changes = prepareChanges(plan, channelId);
+    const changes = prepareChanges(plan, channelId, context);
     if (changes.products.length || changes.updates.variantPrices.length) {
       await syncFirst15Workflow(container).run({ input: changes });
     }
@@ -183,9 +201,9 @@ export default async function syncFerreadyFirst15({ container }: ExecArgs) {
   if (mode === "check") {
     console.log(`Catalog review verified: ${hash}`);
   } else {
-    console.log(`Catalog: ${mode} | ${PRICE_COP} COP | release ${release}`);
+    console.log(`Catalog: ${mode} | ${price} COP | release ${release}`);
     for (const { source, action, current } of plan) {
-      console.log(`${source.reference} ${source.handle}: ${action}; draft; ${current?.base?.amount ?? "none"} → ${PRICE_COP} COP`);
+      console.log(`${source.reference} ${source.handle}: ${action}; draft; ${current?.base?.amount ?? "none"} → ${price} COP`);
     }
     const count = (action: string) => plan.filter((entry) => entry.action === action).length;
     console.log(`Create: ${count("create")} | Update: ${count("update")} | Unchanged: ${count("unchanged")}`);

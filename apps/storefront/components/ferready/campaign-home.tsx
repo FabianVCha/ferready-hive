@@ -14,7 +14,6 @@ import { useVisualCatalog } from "./catalog-context";
 
 export function CampaignHome() {
   const { products, objectives, informational } = useVisualCatalog();
-  const testCatalog = products.some(product => product.testCheckout);
   const draftKey = informational ? "ferready-approved-category-draft-v1" : "storefront-objective-draft-v1";
   const { addSelection, ready } = useCart();
   const [selected, setSelected] = useState(objectives[0].id);
@@ -64,7 +63,7 @@ export function CampaignHome() {
         {objectives.map((entry) => <MotionButton key={entry.id} disabled={!draftReady} aria-pressed={entry.id === selected} onClick={(event) => changeObjective(entry.id, event.detail > 0)}><SafeImage src={entry.image} alt="" width="90" height="90" /><span>{entry.title}</span><span className="selection-feedback-icon" aria-hidden="true"><span><Icon name="arrow" size={21} /></span><span><Icon name="check" size={21} /></span></span></MotionButton>)}
       </div>
       <div className="objective-workspace" ref={workspace} aria-busy={!draftReady} inert={!draftReady}>
-        <div className="objective-intro"><h3>{objective.title}</h3><p>{objective.description}</p><span>{testCatalog ? "Precios TEST; disponibilidad actual validada en checkout de prueba." : informational ? "Precio y disponibilidad por confirmar." : "Selección de ejemplo. Ajusta las cantidades según lo que necesites."}</span><button className="text-link" onClick={() => setItems(objectiveItems(objective, products))}>Restablecer selección <Icon name="arrow" size={18} /></button></div>
+        <div className="objective-intro"><h3>{objective.title}</h3><p>{objective.description}</p><span>{informational ? "Precio y disponibilidad por confirmar." : "Selección de ejemplo. Ajusta las cantidades según lo que necesites."}</span><button className="text-link" onClick={() => setItems(objectiveItems(objective, products))}>Restablecer selección <Icon name="arrow" size={18} /></button></div>
         <div className="objective-products">
           {items.length === 0 && <p className="objective-empty">Quitaste todos los productos. Restablece la selección o elige otro objetivo.</p>}
           {items.map((item) => {
@@ -76,7 +75,7 @@ export function CampaignHome() {
               {informational ? <Link className="text-link" href={`/p/${item.slug}`}>Ver ficha <Icon name="arrow" size={18} /></Link> : <strong>{money(product.price! * item.quantity)}</strong>}
             </article>;
           })}
-          {informational ? <div className="objective-summary"><p>{testCatalog ? "Selección sin reserva ni cobro. Compra TEST independiente desde la ficha." : "Precio y disponibilidad por confirmar."}</p><Link className="button button-red" href={`/c/${selected}`}>Ver categoría <Icon name="arrow" /></Link></div> : <div className="objective-summary"><div><span>Total de la selección</span><strong>{money(total!)}</strong><small>Precios de demostración · envío no incluido.</small></div><AddButton className="button button-red" disabled={!ready || !items.length} onClick={() => addSelection(items)}>Agregar seleccionados</AddButton></div>}
+          {informational ? <div className="objective-summary"><p>Precio y disponibilidad por confirmar.</p><Link className="button button-red" href={`/c/${selected}`}>Ver categoría <Icon name="arrow" /></Link></div> : <div className="objective-summary"><div><span>Total de la selección</span><strong>{money(total!)}</strong><small>Precios de demostración · envío no incluido.</small></div><AddButton className="button button-red" disabled={!ready || !items.length} onClick={() => addSelection(items)}>Agregar seleccionados</AddButton></div>}
         </div>
       </div>
     </section>

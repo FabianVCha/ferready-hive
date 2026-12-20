@@ -1,0 +1,18 @@
+$kind: http-request
+name: First signed delivery
+method: POST
+order: 1000
+url: '{{storefront_url}}/api/webhooks/mercadopago?data.id=ORDSynthetic42&type=order'
+queryParams:
+  data.id: ORDSynthetic42
+  type: order
+headers:
+  x-request-id: fixture-request-1
+  x-signature: '{{fixture_signature}}'
+settings:
+  followRedirects: false
+  disableCookies: true
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('New receipt is acknowledged with 201', () => pm.response.to.have.status(201));

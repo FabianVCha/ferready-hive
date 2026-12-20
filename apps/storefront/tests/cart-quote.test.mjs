@@ -21,6 +21,11 @@ const env = {
   MEDUSA_PUBLISHABLE_KEY: "fixture-key",
 };
 const config = cartQuoteConfig(env);
+
+test("the paid production selection cart takes precedence over the commercial quote pilot", () => {
+  assert.equal(cartQuoteConfig({ ...env, NODE_ENV: "production", FERREADY_CHECKOUT_MODE: "mercadopago" }), null);
+  assert.ok(cartQuoteConfig({ ...env, NODE_ENV: "production", FERREADY_CHECKOUT_MODE: "off" }));
+});
 const cart = [{ slug: "approved-tool", quantity: 2 }];
 const references = new Map([["approved-tool", "104412"]]);
 const upstream = {

@@ -31,6 +31,7 @@ test.each(["", "guessable", "x".repeat(64)])("rejects invalid session %s before 
   const { req, res, service } = harness({}, session);
   await GET(req as never, res as never);
   expect(res.status).toHaveBeenCalledWith(401);
+  expect(res.json).toHaveBeenCalledWith({ message: "Session required" });
   expect(service.listSelectionLines).not.toHaveBeenCalled();
 });
 
@@ -38,6 +39,7 @@ test.each([-1, 21, 1.5, "1", null])("rejects invalid quantity %s", async (quanti
   const { req, res, products } = harness({ slug: "approved-tool", quantity });
   await POST(req as never, res as never);
   expect(res.status).toHaveBeenCalledWith(400);
+  expect(res.json).toHaveBeenCalledWith({ message: "Expected product slug and quantity from 0 to 20" });
   expect(products.listProducts).not.toHaveBeenCalled();
 });
 
@@ -60,6 +62,7 @@ test("retries do not duplicate; quantities persist without prices, tokens or che
   await POST(req as never, res as never);
   await POST(req as never, res as never);
   expect(service.createSelectionLines).toHaveBeenCalledTimes(1);
+  expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store");
   expect(service.updateSelectionLines).toHaveBeenCalledTimes(1);
   expect(Object.keys(lines)).toHaveLength(1);
   expect(JSON.stringify(lines)).not.toContain(token);

@@ -5,6 +5,8 @@ import { normalizeCommerceQuote, quoteReferencePattern } from "./commerce-quote.
 import type { CartQuote, GuestCartState, QuoteCartLine } from "./cart-quote";
 
 export function cartQuoteConfig(env = process.env) {
+  // The public paid checkout uses the selection cart, not a quote-owned cart.
+  if (env.NODE_ENV === "production" && env.FERREADY_CHECKOUT_MODE === "mercadopago") return null;
   const { FERREADY_COMMERCE_REGION_ID: regionId, FERREADY_COMMERCE_SALES_CHANNEL_ID: salesChannelId,
     MEDUSA_PUBLISHABLE_KEY: publishableKey, MEDUSA_BACKEND_URL: backendURL } = env;
   if (env.FERREADY_COMMERCE_QUOTE_ENABLED !== "1" || !regionId || !/^reg_[A-Za-z0-9]{1,80}$/.test(regionId)
