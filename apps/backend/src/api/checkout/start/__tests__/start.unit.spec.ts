@@ -553,3 +553,42 @@ test("a reconciliation seller does not turn on the public production checkout", 
   expect(h.resolve).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });
+
+test("production opens hosted checkout on the owned COP cart without local flags", async () => {
+  process.env = {
+    NODE_ENV: "production", FERREADY_CHECKOUT_MODE: "mercadopago",
+    STOREFRONT_ORIGIN: "https://storefront.example.test", MERCADOPAGO_ACCESS_TOKEN: accessToken,
+    MERCADOPAGO_WEBHOOK_SECRET: "synthetic-signing", MERCADOPAGO_RECONCILIATION_SELLER_ID: "900000001",
+  };
+  let row: PaymentAttempt | undefined;
+  const h = harness(() => ({
+    insert: (attempt: PaymentAttempt) => ({ onConflict: () => ({ ignore: async () => { row ??= attempt; } }) }),
+    where: () => ({ first: async () => row, whereNull: () => ({ update: async () => 1 }) }),
+  }));
+  send.mockImplementation(async (_url, init) => {
+    const order = JSON.parse(String(init?.body));
+    expect(row).toMatchObject({ expected_amount: "20000", expected_seller: "900000001" });
+    expect(order.config.online.success_url).toBe("https://storefront.example.test/pago/exito");
+    return Response.json({ ...await providerResponse(init, { id: "ORDFIXTURE" }).json(),
+      type: "online", user_id: "900000001", country_code: "COL" });
+  });
+  expect(await h.request(GET)).toEqual([200, { enabled: true }]);
+  expect(await h.request()).toEqual([200, { mode: "mercadopago", checkout_url: checkoutUrl, total: 20000, currency: "COP" }]);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { MERCADOPAGO_WEBHOOK_SECRET: "" }, { MERCADOPAGO_RECONCILIATION_SELLER_ID: "" },
+  { MERCADOPAGO_ACCESS_TOKEN: "TEST-fixture" }, { STOREFRONT_ORIGIN: "http://localhost:8000" },
+])("production rejects incomplete or non-live checkout configuration: %j", async overrides => {
+  process.env = {
+    NODE_ENV: "production", FERREADY_CHECKOUT_MODE: "mercadopago", STOREFRONT_ORIGIN: "https://storefront.example.test",
+    MERCADOPAGO_ACCESS_TOKEN: accessToken, MERCADOPAGO_WEBHOOK_SECRET: "synthetic-signing",
+    MERCADOPAGO_RECONCILIATION_SELLER_ID: "900000001", ...overrides,
+  };
+  const h = harness();
+  expect(await h.request(GET)).toEqual([200, { enabled: false }]);
+  expect(await h.request()).toEqual([503, { message: "Checkout is unavailable" }]);
+  expect(h.resolve).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});

@@ -22,12 +22,38 @@ const post = ({ from = origin, body = JSON.stringify(contact), query = '', media
 });
 const options = { mode: 'mercadopago', backend, origin, readToken: async () => token };
 
-test('the storefront can discover local checkout without its own switch, but cannot enable it in production or demo', async () => {
+test('the storefront can discover local checkout without its own switch, but requires explicit production configuration', async () => {
   for (const [runtime, demo, approved, expected] of [
     ['development', false, true, 'mercadopago'],
     ['production', false, true, null], ['test', false, true, null],
     ['development', true, true, null], ['development', false, false, null],
   ]) assert.equal(resolveCheckoutMode(runtime, demo, approved), expected);
+});
+
+test('the production checkout uses the private Compose backend and never accepts a sandbox handoff', async () => {
+  assert.equal(resolveCheckoutMode('production', false, true, 'mercadopago'), 'mercadopago');
+  assert.equal(resolveCheckoutMode('production', true, true, 'mercadopago'), null);
+  assert.equal(resolveCheckoutMode('production', false, true, 'test'), null);
+  const publicOrigin = 'https://storefront.example.test';
+  const production = { ...options, backend: 'http://backend:9000', origin: publicOrigin, live: true };
+  const send = (url, init) => {
+    assert.equal(url, 'http://backend:9000/checkout/start');
+    assert.equal(init.redirect, 'error');
+    return Response.json(init.method === 'GET' ? { enabled: true } : hosted);
+  };
+  const availability = await checkoutAvailability(production.mode, production.backend, send, true);
+  assert.deepEqual(await availability.json(), { enabled: true });
+  const started = await checkoutStart(post({ from: publicOrigin }), production, send);
+  assert.equal(started.status, 200);
+  const sandbox = await checkoutStart(post({ from: publicOrigin }), production, () => Response.json({
+    ...hosted, checkout_url: hosted.checkout_url.replace('www.', 'sandbox.'),
+  }));
+  assert.equal(sandbox.status, 502);
+  for (const config of [{ backend: 'http://127.0.0.1:18410' }, { origin }, { backend: 'https://backend:9000' }]) {
+    const denied = await checkoutStart(post({ from: publicOrigin }), { ...production, ...config },
+      () => assert.fail('Invalid production routing must not forward contact'));
+    assert.equal(denied.status, 404);
+  }
 });
 
 test('an unavailable or non-local checkout never reads ownership or contacts Medusa', async () => {

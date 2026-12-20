@@ -12,8 +12,10 @@ const mercadoPagoHosts = new Set([
   "www.mercadopago.com.co", "www.mercadopago.com", "sandbox.mercadopago.com.co", "sandbox.mercadopago.com",
 ]);
 
-export function resolveCheckoutMode(runtime: string | undefined, demo: boolean, approvedCatalog: boolean): CheckoutMode | null {
-  return runtime === "development" && !demo && approvedCatalog ? "mercadopago" : null;
+export function resolveCheckoutMode(runtime: string | undefined, demo: boolean, approvedCatalog: boolean,
+  configured?: string): CheckoutMode | null {
+  const permittedRuntime = runtime === "development" || (runtime === "production" && configured === "mercadopago");
+  return permittedRuntime && !demo && approvedCatalog ? "mercadopago" : null;
 }
 
 function record(value: unknown) {
@@ -28,7 +30,7 @@ export function readCheckoutAvailability(value: unknown): boolean {
   return record(value)?.enabled === true;
 }
 
-function parseCheckoutStart(value: unknown): CheckoutStart | null {
+function parseCheckoutStart(value: unknown, live = false): CheckoutStart | null {
   const data = record(value);
   if (!data) return null;
   const { mode, checkout_url, total, currency } = data;
@@ -36,7 +38,8 @@ function parseCheckoutStart(value: unknown): CheckoutStart | null {
   if (mode !== "mercadopago") return null;
   try {
     const url = new URL(checkout_url);
-    if (url.protocol === "https:" && mercadoPagoHosts.has(url.hostname) && !url.port && !url.username && !url.password) {
+    if (url.protocol === "https:" && mercadoPagoHosts.has(url.hostname) && !url.port && !url.username && !url.password &&
+        (!live || !url.hostname.startsWith("sandbox."))) {
       return { mode, checkout_url: url.href, total, currency };
     }
   } catch { /* Invalid destination. */ }
@@ -47,11 +50,16 @@ function json(data: object, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-function localBackendOrigin(backend: string): string | null {
+function checkoutBackendOrigin(backend: string, live: boolean): string | null {
   const url = URL.parse(backend);
-  if (!url || url.protocol !== "http:" || (url.hostname !== "127.0.0.1" && url.hostname !== "localhost") ||
-      url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
-  return url.origin;
+  if (!url || url.protocol !== "http:" || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  if (live) return url.origin === "http://backend:9000" ? url.origin : null;
+  return url.hostname === "127.0.0.1" || url.hostname === "localhost" ? url.origin : null;
+}
+
+export function isPublicCheckoutOrigin(value: string): boolean {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && url.origin === value;
 }
 
 function backendRequest(backend: string, send: typeof fetch, checkout?: { token: string; contact: CheckoutContact }) {
@@ -72,8 +80,8 @@ function logCheckout(method: "GET" | "POST", stage: string, status: number,
   }
 }
 
-export async function checkoutAvailability(mode: CheckoutMode | null, backend: string, send = fetch) {
-  const origin = localBackendOrigin(backend);
+export async function checkoutAvailability(mode: CheckoutMode | null, backend: string, send = fetch, live = false) {
+  const origin = checkoutBackendOrigin(backend, live);
   if (!mode || !origin) {
     logCheckout("GET", "availability", 200, { enabled: false });
     return json({ enabled: false });
@@ -127,14 +135,15 @@ export async function checkoutStart(request: Request, options: {
   mode: CheckoutMode | null;
   backend: string;
   origin: string;
+  live?: boolean;
   readToken: () => Promise<string | undefined>;
 }, send = fetch) {
   const failure = (stage: string, status: number, details?: { upstreamStatus: number }) => {
     logCheckout("POST", stage, status, details);
     return json({ message: CHECKOUT_START_ERROR }, status);
   };
-  const backend = localBackendOrigin(options.backend);
-  if (!options.mode || !backend) return failure("configuration", 404);
+  const backend = checkoutBackendOrigin(options.backend, options.live ?? false);
+  if (!options.mode || !backend || (options.live && !isPublicCheckoutOrigin(options.origin))) return failure("configuration", 404);
   if (!options.origin || request.headers.get("origin") !== options.origin) return failure("origin", 403);
   let stage = "session";
   try {
@@ -150,7 +159,7 @@ export async function checkoutStart(request: Request, options: {
       return failure("medusa_http_error", status, { upstreamStatus: response.status });
     }
     stage = "medusa_response";
-    const result = parseCheckoutStart(await response.json().catch(() => null));
+    const result = parseCheckoutStart(await response.json().catch(() => null), options.live);
     if (result?.mode !== options.mode) return failure(stage, 502, { upstreamStatus: response.status });
     logCheckout("POST", "checkout_ready", 200, { upstreamStatus: response.status });
     return json(result);

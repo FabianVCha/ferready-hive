@@ -149,7 +149,7 @@ test("Git and Docker exclude private files at both locations, but not the exampl
 });
 
 const hasCompose = spawnSync("docker", ["compose", "version"]).status === 0;
-test("Compose resolves with or without the overlay, passes it only to Medusa and keeps checkout off", { skip: !hasCompose }, () => {
+test("Compose selects hosted checkout in both public services and gives credentials only to Medusa", { skip: !hasCompose }, () => {
   const scratch = mkdtempSync(join(tmpdir(), "ferready-compose-"));
   try {
     copyFileSync("infra/production/docker-compose.yml", join(scratch, "compose.yml"));
@@ -159,20 +159,28 @@ test("Compose resolves with or without the overlay, passes it only to Medusa and
       STORE_CORS: base.STOREFRONT_ORIGIN, ADMIN_CORS: base.STOREFRONT_ORIGIN, AUTH_CORS: base.STOREFRONT_ORIGIN,
       JWT_SECRET: "synthetic-jwt", COOKIE_SECRET: "synthetic-cookie", CATALOG_ASSET_ORIGIN: base.STOREFRONT_ORIGIN,
     };
+    delete env.FERREADY_CHECKOUT_MODE;
+    delete env.STOREFRONT_ORIGIN;
     const config = () => {
       const run = spawnSync("docker", ["compose", "-f", "compose.yml", "config", "--format", "json"], { cwd: scratch, encoding: "utf8", env });
       assert.equal(run.status, 0, run.stderr);
       return JSON.parse(run.stdout).services;
     };
     const before = config();
-    assert.equal(before.backend.environment.FERREADY_CHECKOUT_MODE, "off");
+    assert.equal(before.backend.environment.FERREADY_CHECKOUT_MODE, "mercadopago");
+    assert.equal(before.storefront.environment.FERREADY_CHECKOUT_MODE, "mercadopago");
+    assert.equal(before.backend.environment.STOREFRONT_ORIGIN, before.storefront.environment.STOREFRONT_ORIGIN);
     const path = join(scratch, ".env.pasarela");
     const overlay = dotenv({ ...base, FERREADY_CHECKOUT_MODE: "live" });
     writeFileSync(path, overlay);
     const after = config();
-    assert.deepEqual(after.backend.environment, { ...before.backend.environment, ...base });
+    assert.deepEqual(after.backend.environment, { ...base, ...before.backend.environment });
     for (const name of ["storefront", "migrate", "db"]) assert.deepEqual(after[name], before[name]);
     assert.equal(readFileSync(path, "utf8"), overlay);
+    env.FERREADY_CHECKOUT_MODE = "off";
+    const paused = config();
+    assert.equal(paused.backend.environment.FERREADY_CHECKOUT_MODE, "off");
+    assert.equal(paused.storefront.environment.FERREADY_CHECKOUT_MODE, "off");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

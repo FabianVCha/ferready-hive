@@ -67,7 +67,7 @@ fixture: run it through `browser_run_code`'s `filename` parameter. It verifies
 that cart-line unit prices remain authoritative if catalog prices change, and
 that unavailable historical lines never acquire an invented catalog price.
 
-## Checkout configuration (payments remain off)
+## Checkout configuration
 
 - Local: the repository launcher (`node scripts/local-ferready-backend.mjs dev`)
   reads `apps/backend/.env.pasarela` when present and passes the four Checkout
@@ -86,11 +86,33 @@ that unavailable historical lines never acquire an invented catalog price.
   a secret clears its previous value on the next deployment. Do not edit this
   generated file manually or print its contents in deployment logs.
 - Docker Compose 2.24 or newer loads the file for `backend` only, not the
-  storefront, migrations, or database. The VPS `.env` stays separate and
-  checkout remains `off` even when all three secrets are set.
+  storefront, migrations, or database. Both public services default to
+  `FERREADY_CHECKOUT_MODE=mercadopago`. The backend requires all three values
+  and an HTTPS return origin before it accepts a checkout start. Set
+  `STOREFRONT_ORIGIN=https://ferready.odelza.com` in the VPS base `.env` if the
+  catalog asset origin uses a different hostname. Use the origin without a
+  trailing slash.
 - Keep the example free of secrets. Private overlays are excluded from Git
-  and Docker build contexts. The VPS still keeps checkout off. For local
-  development the private backend file is the only checkout switch.
+  and Docker build contexts. For local development the private backend file is
+  the only checkout switch.
+
+### First production payment
+
+1. Merge the reviewed checkout changes into `main` and run **Deploy to VPS**.
+2. Use an approved, published First15 product with a positive whole-COP price
+   in the default sales channel and the store's single COP region. The regular
+   guest cart uses Medusa's price, not the commercial quote or pilot cart.
+3. Verify `GET /api/checkout/start` returns `200 {"enabled":true}`. Open a
+   checkout from the guest cart and confirm the redirected Mercado Pago page
+   shows the correct amount. This phase does not add shipping charges, manage
+   inventory, or create a native paid Medusa order; handle paid purchases
+   manually using the reconciled receipt.
+
+The URL and availability response are not evidence of a successful charge.
+Use the [Order webhook runbook](mercadopago-webhook.md) to verify the payment
+against Mercado Pago's canonical Order. To pause new charges, set
+`FERREADY_CHECKOUT_MODE=off` in the VPS base `.env` and redeploy; keep the
+webhook running for in-flight payments.
 
 ### Hosted Mercado Pago checkout (local development)
 

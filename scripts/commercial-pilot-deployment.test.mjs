@@ -25,7 +25,7 @@ function compose(baseOverrides = {}) {
     copyFileSync(new URL('../infra/production/docker-compose.yml', import.meta.url), file);
     const env = { ...process.env };
     for (const key of ['POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB', 'STORE_CORS', 'ADMIN_CORS', 'AUTH_CORS',
-      'JWT_SECRET', 'COOKIE_SECRET', 'CATALOG_ASSET_ORIGIN', 'MEDUSA_PUBLISHABLE_KEY',
+      'JWT_SECRET', 'COOKIE_SECRET', 'CATALOG_ASSET_ORIGIN', 'MEDUSA_PUBLISHABLE_KEY', 'FERREADY_CHECKOUT_MODE',
       ...Object.keys(commerceSettings)]) delete env[key];
     const result = spawnSync('docker', ['compose', '--env-file', base,
       '-f', file, 'config', '--format', 'json'], { encoding: 'utf8', env });
@@ -55,5 +55,5 @@ test('the commercial pilot is disabled by default and comes only from the base s
   assert.equal(enabled.services.storefront.environment.MEDUSA_BACKEND_URL, 'http://backend:9000');
   assert.equal(enabled.services.storefront.environment.CHECKOUT_TEST_ENABLED, undefined);
   assert.equal(enabled.services.backend.environment.CHECKOUT_TEST_ENABLED, undefined);
-  assert.equal(enabled.services.backend.environment.FERREADY_CHECKOUT_MODE, 'off');
+  assert.equal(enabled.services.backend.environment.FERREADY_CHECKOUT_MODE, 'mercadopago');
 });

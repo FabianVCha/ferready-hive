@@ -21,7 +21,7 @@ function harness() {
   const carts: Record<string, any> = {};
   let price = 10_000;
   let legacy: any[] = [];
-  const product = { id: "product", handle: slug, status: "published", metadata: { reference: slug.split("-")[0] },
+  const product = { id: "product", handle: slug, status: "published", metadata: { reference: slug.split("-")[0], approved_by: "reviewer" },
     sales_channels: [{ id: "channel" }], variants: [{ id: "variant", sku: slug.split("-")[0], calculated_price: { calculated_amount: price } }] };
   const service = {
     listCartSessions: jest.fn(async ({ id }) => bindings.filter((row) => row.id === id)),
@@ -119,4 +119,26 @@ test("unavailable historical selections stay visible and removable without inven
   h.req.body.quantity = 0;
   await POST(h.req, h.res); await GET(h.req, h.res);
   expect(h.response().items).toEqual([]);
+});
+
+test("production uses Medusa prices and refuses to create carts on unpublished or unpriced products", async () => {
+  process.env = {
+    NODE_ENV: "production", FERREADY_CHECKOUT_MODE: "mercadopago", STOREFRONT_ORIGIN: "https://storefront.example.test",
+    MERCADOPAGO_ACCESS_TOKEN: "synthetic-access", MERCADOPAGO_WEBHOOK_SECRET: "synthetic-signing",
+    MERCADOPAGO_RECONCILIATION_SELLER_ID: "900000001",
+  };
+  const h = harness();
+  h.req.body = { slug, quantity: 1 };
+  h.product.status = "draft";
+  await POST(h.req, h.res);
+  expect(h.res.status).toHaveBeenLastCalledWith(404);
+  h.product.status = "published";
+  h.setPrice(0);
+  await POST(h.req, h.res);
+  expect(h.res.status).toHaveBeenLastCalledWith(404);
+  expect(createCartWorkflow).not.toHaveBeenCalled();
+  h.setPrice(25_000);
+  await POST(h.req, h.res);
+  expect(h.response()).toMatchObject({ mode: "commerce", totals: { total: 25_000, currency_code: "cop" } });
+  expect(h.bindings).toHaveLength(1);
 });

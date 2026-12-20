@@ -20,6 +20,10 @@ x-backend-image: &backend-image
     dockerfile: apps/backend/Dockerfile
   image: ferready-backend
 
+x-checkout-environment: &checkout-environment
+  FERREADY_CHECKOUT_MODE: ${FERREADY_CHECKOUT_MODE:-mercadopago}
+  STOREFRONT_ORIGIN: ${STOREFRONT_ORIGIN:-${CATALOG_ASSET_ORIGIN:?set CATALOG_ASSET_ORIGIN in the env file}}
+
 services:
   db:
     image: postgres:16-alpine
@@ -77,8 +81,7 @@ services:
       - path: ./.env.pasarela
         required: false
     environment:
-      <<: *backend-environment
-      FERREADY_CHECKOUT_MODE: "off"
+      <<: [*backend-environment, *checkout-environment]
     ports:
       - "127.0.0.1:18410:9000"
     healthcheck:
@@ -104,8 +107,8 @@ services:
       backend:
         condition: service_healthy
     environment:
+      <<: *checkout-environment
       NODE_ENV: production
-      STOREFRONT_ORIGIN: ${CATALOG_ASSET_ORIGIN:?set CATALOG_ASSET_ORIGIN in the env file}
       MEDUSA_BACKEND_URL: http://backend:9000
       MEDUSA_PUBLISHABLE_KEY: ${MEDUSA_PUBLISHABLE_KEY:-}
       FERREADY_COMMERCE_QUOTE_ENABLED: ${FERREADY_COMMERCE_QUOTE_ENABLED:-0}

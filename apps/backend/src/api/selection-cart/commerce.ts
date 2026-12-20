@@ -5,10 +5,11 @@ import SelectionCartService from "../../modules/selection-cart/service";
 import { SELECTION_CART_MODULE } from "../../modules/selection-cart";
 import { HANDLES } from "../../scripts/ferready-first15-plan";
 import { localCatalogContext } from "../../scripts/ferready-first15-local-context";
+import { useNativeSelectionCart } from "../checkout/start/start-checkout";
 
 type PendingItem = { slug: string; quantity: number };
 type PricedProduct = {
-  id: string; handle: string; status: string; metadata?: { reference?: string };
+  id: string; handle: string; status: string; metadata?: { reference?: string; approved_by?: string };
   sales_channels?: { id: string }[];
   variants?: { id: string; sku: string; calculated_price?: { calculated_amount?: number } }[];
 };
@@ -25,14 +26,17 @@ const money = (value: unknown) => {
 
 export async function commerceCart(req: MedusaRequest, res: MedusaResponse, hash: string, change?: PendingItem) {
   try {
-    localCatalogContext();
+    const live = process.env.NODE_ENV === "production";
+    if (live) {
+      if (!useNativeSelectionCart()) throw new Error("Production checkout is not configured");
+    } else localCatalogContext();
     const scope = req.scope;
     const service: SelectionCartService = scope.resolve(SELECTION_CART_MODULE);
     const query = scope.resolve(ContainerRegistrationKeys.QUERY);
     const stores = await scope.resolve(Modules.STORE).listStores({}, { take: 2 });
     const regions = await scope.resolve(Modules.REGION).listRegions({ currency_code: "cop" }, { take: 2 });
     const channelId = stores[0]?.default_sales_channel_id;
-    if (stores.length !== 1 || !channelId || regions.length !== 1) throw new Error("Local commerce is not prepared");
+    if (stores.length !== 1 || !channelId || regions.length !== 1) throw new Error("Commerce is not prepared");
     const regionId = regions[0].id;
     const { data: products } = await query.graph({
       entity: "product", filters: { handle: HANDLES },
@@ -46,7 +50,9 @@ export async function commerceCart(req: MedusaRequest, res: MedusaResponse, hash
       if (HANDLES.includes(product.handle) && product.status === "published" &&
           product.metadata?.reference === product.handle.split("-")[0] &&
           product.variants?.length === 1 && variant.sku === product.metadata.reference &&
-          product.sales_channels?.some(({ id }) => id === channelId) && amount != null) {
+        product.sales_channels?.some(({ id }) => id === channelId) && amount != null &&
+        (!live || (typeof product.metadata.approved_by === "string" && product.metadata.approved_by.trim() &&
+          Number.isSafeInteger(Number(amount)) && Number(amount) > 0))) {
         catalog.set(product.handle, { variant: variant.id, price: money(amount) });
       }
     }

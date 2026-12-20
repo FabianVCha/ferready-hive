@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { MedusaContainer } from "@medusajs/framework/types";
 import { BigNumber, ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils";
 import { buildOrder, isCheckoutUrl, isMercadoPagoAccessToken, MercadoPagoClient, parseCheckoutReturnOrigin, type OrderSnapshot } from "../../../lib/mercadopago/client";
-import { isSellerId } from "../../../lib/mercadopago/order-status";
+import { isReconcilableOrderId, isSellerId } from "../../../lib/mercadopago/order-status";
 import { bindCreatedOrder, reserveAttempt, type PaidCartSnapshot } from "../../../modules/mercadopago-webhook/attempts";
 import { SELECTION_CART_MODULE } from "../../../modules/selection-cart";
 import type SelectionCartService from "../../../modules/selection-cart/service";
@@ -10,7 +10,7 @@ import { localCatalogContext } from "../../../scripts/ferready-first15-local-con
 import { HANDLES } from "../../../scripts/ferready-first15-plan";
 import { cartContact, type CheckoutContact } from "./contact";
 
-type Config = { accessToken: string; returnOrigin: string; sellerId?: string };
+type Config = { accessToken: string; returnOrigin: string; sellerId?: string; live: boolean };
 type NativeLine = {
   id: string; product_id: string; variant_id: string; product_handle: string; product_title: string;
   quantity: number; unit_price: unknown; total: unknown;
@@ -27,18 +27,26 @@ const CHECKOUT_MODE = "mercadopago";
 const ATTEMPT = "ferready_checkout_test_attempt";
 
 export function checkoutConfig(): Config | null {
-  if (process.env.FERREADY_CHECKOUT_MODE !== CHECKOUT_MODE ||
-      process.env.NODE_ENV !== "development" || process.env.FERREADY_LOCAL_COMMERCE !== "1") return null;
-  try { localCatalogContext(); } catch { return null; }
+  if (process.env.FERREADY_CHECKOUT_MODE !== CHECKOUT_MODE) return null;
+  const live = process.env.NODE_ENV === "production";
+  if (!live) {
+    if (process.env.NODE_ENV !== "development" || process.env.FERREADY_LOCAL_COMMERCE !== "1") return null;
+    try { localCatalogContext(); } catch { return null; }
+  }
   // Keep the browser on the storefront that owns the cart. Never derive this from request headers.
   const returnOrigin = parseCheckoutReturnOrigin(process.env.STOREFRONT_ORIGIN);
-  if (!returnOrigin) return null;
-  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
-  // Treat the token as opaque; only reject whitespace, controls and non-byte characters.
-  if (!isMercadoPagoAccessToken(accessToken)) return null;
+  if (!returnOrigin || (live && !returnOrigin.startsWith("https://"))) return null;
   const sellerId = process.env.MERCADOPAGO_RECONCILIATION_SELLER_ID || undefined;
-  if (sellerId !== undefined && !isSellerId(sellerId)) return null;
-  return { accessToken, returnOrigin, sellerId };
+  if ((sellerId !== undefined && !isSellerId(sellerId)) || (live &&
+      (!sellerId || !process.env.MERCADOPAGO_WEBHOOK_SECRET?.trim()))) return null;
+  const accessToken = process.env.MERCADOPAGO_ACCESS_TOKEN;
+  // Treat credentials as opaque except for the known test-token prefix in production.
+  if (!isMercadoPagoAccessToken(accessToken) || (live && /^TEST-/i.test(accessToken))) return null;
+  return { accessToken, returnOrigin, sellerId, live };
+}
+
+export function useNativeSelectionCart(): boolean {
+  return process.env.NODE_ENV === "production" ? checkoutConfig()?.live === true : process.env.FERREADY_LOCAL_COMMERCE === "1";
 }
 
 export class CheckoutError extends Error {
@@ -76,6 +84,8 @@ async function createOrReuseCheckout(scope: MedusaContainer, cart: NativeCart, c
       /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(stored.key) && stored.key.length === 36);
     if (stored.destination !== undefined) {
       requireCart(isStoredDestination(stored.destination));
+      if (config.live) requireCart(isReconcilableOrderId(stored.destination.id) &&
+        !new URL(stored.destination.url).hostname.startsWith("sandbox."));
       if (!config.sellerId) return stored.destination.url;
     }
   }
